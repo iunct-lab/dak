@@ -8,6 +8,7 @@
 # Fails (exit 1) when the git hooks are not enabled, gitleaks is missing, or
 # gitleaks finds a secret. Then prints what a reviewer (or LLM) must still look
 # at by eye: the list in docs/security/review-checklist.md (its only source).
+# Also runs ops-kit public-sync --check on HEAD when ops-kit is installed.
 set -u
 
 usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; }
@@ -90,6 +91,15 @@ elif [ "$range_ok" = 1 ]; then
     echo "NG  gitleaks found secrets in $what (see above). Remove them; if a key was ever pushed, revoke it."
     fail=1
   fi
+fi
+
+if ! command -v ops-kit >/dev/null 2>&1; then
+  echo "--  ops-kit is not installed; the public-sync check was not run"
+elif (cd "$root" && ops-kit public-sync --check); then
+  echo "OK  ops-kit public-sync --check found nothing the public sync would stop on"
+else
+  echo "NG  ops-kit public-sync --check stops (see above). Fix the line, or see docs/maintenance/public-repo.md"
+  fail=1
 fi
 
 if [ "$checklist" = 1 ]; then

@@ -158,7 +158,7 @@ MRTR の形: サーバはクライアントの要求（`tools/call` など）に
 
 ## 未検証事項
 
-- （#406 で解消）1 回のモデルの応答が複数の確認を出したとき、reply が 1 件だけに答えると、残りの確認は捨てられていた（ADK は最後の user イベントの答えしか読まない）。2026-09-29 の利用者の判断（#406 の `## 回答` A）で、reply のメッセージに、答えていない同じターンの確認への `reject`（理由 `approvals.UNANSWERED_REASON`。期限切れのものは `timed_out`）を入れるようにした（`approvals.build_reply_function_response` の `unanswered`）。モデルには `denied_by_user` の Observation として届き、必要ならモデルがもう一度呼ぶ（そのとき改めて確認が出る）。fake-LLM 構成の `tests/integration/test_approvals.py` の並列の 2 件で確かめた
+- （#406 で解消）1 回のモデルの応答が複数の確認を出したとき、reply が 1 件だけに答えると、残りの確認は捨てられていた（ADK は最後の user イベントの答えしか読まない）。#406 で、reply のメッセージに、答えていない同じターンの確認への `reject`（理由 `approvals.UNANSWERED_REASON`。期限切れのものは `timed_out`）を入れるようにした（`approvals.build_reply_function_response` の `unanswered`）。モデルには `denied_by_user` の Observation として届き、必要ならモデルがもう一度呼ぶ（そのとき改めて確認が出る）。fake-LLM 構成の `tests/integration/test_approvals.py` の並列の 2 件で確かめた
 
 - この文書の ADK の流れはコードを読んで確かめたもので、動かしてはいない（#175 の統合テストで確かめる）
 - 別のエージェント（sub_agent）が出した確認は、そのエージェントの processor が処理する（`request_confirmation.py` の「authored by another agent」）。DAK の sub_agent は A2A の `RemoteA2aAgent` だけ（`agent/dak_agent/agent.py:91-92`）で、ツールの確認はその先のエージェントの中で起きる。こちらのセッションに `adk_request_confirmation` を出すのは `AdaptiveAgent` だけなので、一覧は author を見ない（動かしてはいない）

@@ -129,6 +129,10 @@ Mode switching has no token threshold. Context budgets (compaction threshold,
 tool-output limits) are configured through the context harness; see
 [architecture/harness_engineering.md](architecture/harness_engineering.md).
 
+Set `DISABLE_MODE_SWITCHING=true` to turn mode switching off: `switch_mode` stays visible to the model but no longer rebuilds the instruction and tools (no Meta-Agent call). Default `false`.
+
+Whether to keep, simplify or drop mode switching, with the measured comparison: [design/mode_switching_value.md](design/mode_switching_value.md).
+
 ## Future Improvements
 
 - **Context Pruning**: Done by the context harness (ADK token-threshold compaction summarizes and replaces old history), not by the mode switch.

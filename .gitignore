@@ -223,3 +223,6 @@ license-report/
 
 # Per-developer compose overrides (e.g. publishing mcp-server on the LAN)
 docker-compose.override.yml
+
+# Per-run JUnit reports written by the real-LLM smoke (DAK_SMOKE_RUNS)
+tests/integration/eval-report-*.xml

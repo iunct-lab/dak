@@ -73,6 +73,23 @@ refuses a text-only reply, so put both in `dak:tools` (`"state_delta": {"dak:too
 with `pending` and is answered with `{"op": "reply", "session_id", "approval_id", "answer"}`
 (`docs/architecture/serverless.md`).
 
+## Keep it deployed
+
+A stack can stay deployed between uses; it need not be deleted after each one. Idle, it costs
+almost nothing: Lambda and the on-demand DynamoDB table bill per request, each image in ECR is
+about 0.03 USD a month (0.10 USD per GB-month, about 340 MB), and the budget alerts and a standard
+SSM parameter are free. The cost comes from calls (mostly the LLM). Only `CallerRoleArn` and
+`SecondCallerRoleArn` may call. `ReservedConcurrency` and the per-turn limits bound how many turns
+run at once and what one turn can spend, but nothing caps the monthly total: `Budget` only sends
+notices. To stop the spending, delete the stack.
+
+To update it, push the new image under a new tag and run `sam deploy` with that URI as `ImageUri`,
+instead of deleting and recreating the stack. With the same `ImageUri` (a tag pushed again, such
+as `latest`), CloudFormation sees no change and the function keeps the previous image. This is a
+deploy like the first one ("Build and deploy" above). Each update leaves the previous image in
+ECR: delete the images you no longer need, or add a lifecycle policy to the repository.
+
 ## Clean up
 
-`sam delete --stack-name <name>` for both stacks.
+When you no longer need it: `sam delete --stack-name <name>` for both stacks, then the images in
+ECR.

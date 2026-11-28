@@ -10,7 +10,7 @@
 | `qwen3:14b` | 9.3GB | tools / thinking | 2 回（予定は 3 回） |
 | `gemma4:e4b` | 6.6GB | — | 測っていない |
 | `gemma4:12b` | 8.0GB | tools / thinking | 測っていない |
-| `mistral-small3.1:24b`, `gemma4:26b` | 15GB 以上 | — | 外した（無料ランナーの 16GB RAM に載らない。#684 の回答 A） |
+| `mistral-small3.1:24b`, `gemma4:26b` | 15GB 以上 | — | 外した（無料ランナーの 16GB RAM に載らない。#684） |
 
 出典: <https://ollama.com/library/qwen3/tags>、<https://ollama.com/library/gemma4/tags>、<https://ollama.com/library/mistral-small3.1/tags>（確認日 2026-10-13）。
 

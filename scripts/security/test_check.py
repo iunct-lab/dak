@@ -26,6 +26,12 @@ esac
 exit 0
 """
 
+FAKE_OPS_KIT = """#!/bin/sh
+echo "$@" >> "$FAKE_OPS_KIT_LOG"
+echo "fake ops-kit output"
+exit "${FAKE_OPS_KIT_EXIT:-0}"
+"""
+
 
 def _write_exec(path: Path, text: str):
     path.write_text(text)
@@ -56,8 +62,16 @@ def repo(tmp_path):
     (bin_dir / "git").symlink_to(shutil.which("git"))
     _write_exec(bin_dir / "gitleaks", FAKE_GITLEAKS)
     log = tmp_path / "gitleaks.log"
-    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path), "FAKE_GITLEAKS_LOG": str(log)}
-    return {"dir": work, "bin": bin_dir, "env": env, "log": log, "run": run}
+    ops_log = tmp_path / "ops-kit.log"
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path), "FAKE_GITLEAKS_LOG": str(log),
+           "FAKE_OPS_KIT_LOG": str(ops_log)}
+    return {"dir": work, "bin": bin_dir, "env": env, "log": log, "ops_log": ops_log, "run": run}
+
+
+def put_fake_ops_kit(repo, exit_code):
+    """A fake ops-kit on PATH: logs its arguments, prints a line, exits with exit_code."""
+    _write_exec(repo["bin"] / "ops-kit", FAKE_OPS_KIT)
+    repo["env"]["FAKE_OPS_KIT_EXIT"] = str(exit_code)
 
 
 def check(repo, *args):
@@ -109,7 +123,7 @@ def test_output_lists_exactly_the_checklist_items(repo):
     result = check(repo)
     listed = [line[2:].strip() for line in result.stdout.splitlines() if line.startswith("- ")]
     assert listed == checklist_items()
-    assert "- " not in check(repo, "--no-checklist").stdout
+    assert not [ln for ln in check(repo, "--no-checklist").stdout.splitlines() if ln.startswith("- ")]
 
 
 @pytest.mark.skipif(not shutil.which("gitleaks"), reason="real gitleaks not installed")
@@ -161,3 +175,33 @@ def test_equivalent_hooks_path_spellings_are_accepted(repo, value):
 def test_hooks_path_without_the_hooks_fails(repo):
     (repo["dir"] / ".githooks" / "pre-commit").unlink()
     assert check(repo, "--no-checklist").returncode != 0
+
+
+def test_public_sync_check_failure_fails(repo):
+    put_fake_ops_kit(repo, 1)
+    result = check(repo, "--no-checklist")
+    assert result.returncode == 1
+    assert "NG  ops-kit public-sync --check stops (see above)" in result.stdout
+    assert "fake ops-kit output" in result.stdout
+    assert repo["ops_log"].read_text().strip() == "public-sync --check"
+
+
+def test_public_sync_check_pass_says_ok(repo):
+    put_fake_ops_kit(repo, 0)
+    result = check(repo, "--no-checklist")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "OK  ops-kit public-sync --check found nothing" in result.stdout
+
+
+def test_range_mode_also_runs_the_public_sync_check(repo):
+    put_fake_ops_kit(repo, 1)
+    result = check(repo, "--range", "main..HEAD", "--no-checklist")
+    assert result.returncode == 1
+    assert repo["ops_log"].read_text().strip() == "public-sync --check"
+
+
+def test_missing_ops_kit_does_not_fail(repo):
+    assert not (repo["bin"] / "ops-kit").exists()
+    result = check(repo, "--no-checklist")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "--  ops-kit is not installed; the public-sync check was not run" in result.stdout

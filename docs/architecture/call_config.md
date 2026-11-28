@@ -105,9 +105,10 @@
 
 ## 検査と作り直し（`dak:output_schema` / `dak:inspection`）
 
-最終応答（ツール呼び出しを含まないテキスト）が `dak:output_schema` か `dak:inspection` に落ちたら、DAK はこのターンの利用者の入力・落ちた応答・検査のエラーを渡して、モデルに応答を作り直させる（ツールは渡さない）。通った応答を返す。1 回目で通れば LLM の呼び出しは 1 回のまま。
+最終応答（テキスト。ADK がツール呼び出しで最終応答を求めるときは下の `set_model_response` の引数）が `dak:output_schema` か `dak:inspection` に落ちたら、DAK はこのターンの利用者の入力・落ちた応答・検査のエラーを渡して、モデルに応答を作り直させる（ツールは渡さない）。通った応答を返す。1 回目で通れば作り直しの LLM 呼び出しは足さない。
 
-- 試行は最初の応答を含めて最大 `max_llm_calls`（`dak:max_llm_calls` と運用者の `DAK_MAX_LLM_CALLS` の小さい方）、どちらも無ければ 3 回
+- ツールと `dak:output_schema` を一緒に使い、モデルがツールと構造化出力を同時に扱えない（Claude など）と、ADK は最終応答を `set_model_response` のツール呼び出しで返させる。DAK はその引数 `response` の中身を最終応答と同じように検査し、落ちたら作り直す（作り直しにツールは渡さない）。`set_model_response` 以外のツール呼び出しは最終応答ではないので検査しない
+- 試行は最初の応答を含めて最大 `max_llm_calls`（`dak:max_llm_calls` と運用者の `DAK_MAX_LLM_CALLS` の小さい方）、どちらも無ければ 3 回。ツールを使う呼び出しでは、ツールのループの LLM 呼び出しも同じ `max_llm_calls` に数えるので、試行を使い切る前に上限に達すると `inspection_failed` ではなく `turn_limit_exceeded`（下の「1 ターンの上限」）を返す
 - `dak:inspection` の検査は、応答を JSON として読んでから順にかけ、エラーをつなげる
   - `json_schema`: JSON Schema（`dak:output_schema` と同じ検証。構造化出力の指定はしない）
   - `http`: 呼び出し元のエンドポイントに応答を JSON で POST する。答えは `{"valid": true}` か `{"valid": false, "errors": [{"path": "...", "message": "..."}]}`。2xx 以外・接続できない・JSON でない答えは、検査が動かなかった扱い（下）

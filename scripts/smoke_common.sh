@@ -5,6 +5,8 @@
 # Usage (after `set -euo pipefail` and cd to the repo root):
 #   source scripts/smoke_common.sh
 #   run_smoke_stack "${KEEP}" "${COMPOSE[@]}"
+# DAK_SMOKE_RUNS=N (default 1) runs the smoke N times and writes
+# tests/integration/eval-report-<i>.xml (JUnit, one per run; not committed).
 
 # Each smoke runner uses its own Compose project so `down -v` cannot delete the
 # application's volumes. A separate project does NOT separate host ports, so the
@@ -23,6 +25,24 @@ EOF
         return 1
     fi
     return 0
+}
+
+# Run the real-LLM smoke DAK_SMOKE_RUNS times (not in parallel), one JUnit XML per
+# run. A failed run does not stop the rest; the exit status is non-zero if any failed.
+run_smoke_suite() {
+    local runs="${DAK_SMOKE_RUNS:-1}"
+    if ! [[ "${runs}" =~ ^[1-9][0-9]*$ ]]; then
+        echo "DAK_SMOKE_RUNS must be an integer >= 1 (got '${runs}')" >&2
+        return 1
+    fi
+    # Reports left by an earlier run (with a larger N) would mix into this run's record
+    rm -f tests/integration/eval-report-*.xml
+    local i rc=0
+    for ((i = 1; i <= runs; i++)); do
+        echo "==> Smoke run ${i}/${runs}..."
+        (cd tests/integration && DAK_SMOKE_REAL_LLM=1 uv run pytest test_smoke_real_llm.py -v -rP -p no:cacheprovider --junitxml="eval-report-${i}.xml") || rc=1
+    done
+    return "${rc}"
 }
 
 run_smoke_stack() {
@@ -54,8 +74,12 @@ run_smoke_stack() {
 
     echo "==> Running real-LLM smoke tests..."
     set +e
-    (cd tests/integration && uv sync -q --group smoke && DAK_SMOKE_REAL_LLM=1 uv run pytest test_smoke_real_llm.py -v -rP -p no:cacheprovider)
+    (cd tests/integration && uv sync -q --group smoke)
     local result=$?
+    if [ "${result}" -eq 0 ]; then
+        run_smoke_suite
+        result=$?
+    fi
     set -e
 
     if [ "${keep}" != "--keep" ]; then

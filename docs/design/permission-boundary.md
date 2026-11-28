@@ -7,7 +7,7 @@ PBI #16。この文書は、ツール実行の権限（許可 / 確認 / 拒否�
 
 - **ローカル実行**: 同じ Docker Compose の中の `mcp-server` にツールを実行させる構成（`docker-compose.yml` の既定）
 - **リモート実行**: agent が別ホストの MCP サーバに接続する構成（`MCP_SERVER_URL` を差し替える、`agent_config.d/mcp_servers/` のファイル（か `agent_config.yaml` の `mcp_servers`）、呼び出し元が `dak:tools` で渡す MCP サーバ）
-- **Workspace MCP**: 作業ディレクトリ（ファイルとコマンド）を MCP のツールとして出すサーバ。2026-09-23 の #16 のコメントにより、ファイル・コマンドは MCP 経由で扱う前提にする（下の「Workspace MCP の置き場」）
+- **Workspace MCP**: 作業ディレクトリ（ファイルとコマンド）を MCP のツールとして出すサーバ。ファイル・コマンドは MCP 経由で扱う前提にする（#16）（下の「Workspace MCP の置き場」）
 
 ## 現状（2026-09-29 時点）
 
@@ -63,7 +63,7 @@ PBI #16。この文書は、ツール実行の権限（許可 / 確認 / 拒否�
 
 ## Workspace MCP の置き場
 
-2026-09-23 の #16 のコメント: ファイル・コマンドは基本的に MCP 経由でよい。Workspace MCP のようなものを扱える前提にする。それを**このリポジトリの中に置くか、別に作るか**が要設計判断。
+ファイル・コマンドは基本的に MCP 経由で扱い、Workspace MCP のようなものを扱える前提にする（#16）。それを**このリポジトリの中に置くか、別に作るか**が要設計判断。
 
 今の `mcp-server/` は、実質的にこのリポジトリの中の Workspace MCP（ファイル読み書き・検索・コマンド実行、`main.py:73-260`）。選択肢を比較だけしておく:
 
@@ -72,7 +72,7 @@ PBI #16。この文書は、ツール実行の権限（許可 / 確認 / 拒否�
 | A: このリポジトリの `mcp-server/` を Workspace MCP として育てる | `policy.py` 相当（閉じ込め・保護パス）と実行環境の隔離を、DAK のテスト（`tests/integration/`）で一緒に検証できる | 独立コンテナのまま。agent は MCP の口だけに依存する | ファイル・コマンドのツールを DAK で持ち続ける |
 | B: Workspace MCP を別に作る（別リポジトリ・既存の実装を使う） | 強制は Workspace MCP 側の責任。DAK は agent 側の判断（callback）と接続先の許可リストだけを持つ。他者の実装なら閉じ込めの有無を DAK から確かめられない | agent は MCP の口だけに依存する（今と同じ）。DAK の `mcp-server/` は縮小か削除 | DAK は薄くなるが、隔離（#20）の検証先がリポジトリの外に出る |
 
-**A を採る**（2026-09-29、#166 の `## 回答`）。どちらでも、agent 側の判断は MCP サーバの実装に依存しない形（ツール名 × 引数の callback）で置ける。
+**A を採る**（#166）。どちらでも、agent 側の判断は MCP サーバの実装に依存しない形（ツール名 × 引数の callback）で置ける。
 
 ## 決定
 
@@ -86,7 +86,7 @@ PBI #16。この文書は、ツール実行の権限（許可 / 確認 / 拒否�
    - 保護パス（`.git`・`.github/workflows`・スキル定義）への書き込みの拒否（#109）。パスを実際に解決した後でしか確かめられないため（比較表の 3 行目）
    - allow / ask / deny の規則の評価は置かない。MCP のツール呼び出しは同期で、途中で人に確認を挟めない（#109 の決定ログ）
 3. **実行環境（コンテナ）の隔離は、1・2 とは独立に mcp-server の実行環境として持つ**（比較表の 4 行目。#20）
-4. この境界は **agent を通る呼び出しにしか効かない**。1 は、agent を通る呼び出しについて agent が決めるためのもので、mcp-server に直接つなぐ相手を止めることは含まない（その相手には 2・3 だけが残る）。`docker-compose.yml` はローカル開発・確認用で、ホストの `8001` から mcp-server に直接つなぐのは、リポジトリも `.env` も読める開発者自身と想定する。その相手に対して塞いでも守れるものは無く、自作の MCP を直接試す用途を損ねるだけなので、塞がない。`Host` の許可リスト（`mcp-server/main.py:17`）は DNS rebinding への備えで認証ではないので、compose の公開ポートは全部 `127.0.0.1` にだけ publish し（mcp-server と PostgreSQL は 2026-10-14 の #731、agent の `8000`・bff の `8002`・Ollama は #932）、同じネットワークの別ホストからは届かない（LAN から使うなら override ファイル: `docs/getting-started/docker_deployment.md`）。mcp-server を誰に公開するか（agent 以外から呼べないようにするか）はデプロイする構成で決めることで、そのデプロイ構成は今このリポジトリに無いのでスコープ外（2026-09-29 の #397 の回答）
+4. この境界は **agent を通る呼び出しにしか効かない**。1 は、agent を通る呼び出しについて agent が決めるためのもので、mcp-server に直接つなぐ相手を止めることは含まない（その相手には 2・3 だけが残る）。`docker-compose.yml` はローカル開発・確認用で、ホストの `8001` から mcp-server に直接つなぐのは、リポジトリも `.env` も読める開発者自身と想定する。その相手に対して塞いでも守れるものは無く、自作の MCP を直接試す用途を損ねるだけなので、塞がない。`Host` の許可リスト（`mcp-server/main.py:17`）は DNS rebinding への備えで認証ではないので、compose の公開ポートは全部 `127.0.0.1` にだけ publish し（mcp-server と PostgreSQL は 2026-10-14 の #731、agent の `8000`・bff の `8002`・Ollama は #932）、同じネットワークの別ホストからは届かない（LAN から使うなら override ファイル: `docs/getting-started/docker_deployment.md`）。mcp-server を誰に公開するか（agent 以外から呼べないようにするか）はデプロイする構成で決めることで、そのデプロイ構成は今このリポジトリに無いのでスコープ外（#397）
 
 リモート実行（別ホストの MCP サーバ）では、自分で運用する mcp-server なら 1〜3 が全部効く。他者の MCP サーバには 1 と接続先の許可リスト（`DAK_ALLOWED_MCP_URLS`、`call_config.py:192-197`）しか効かない。
 
@@ -98,7 +98,7 @@ PBI #16。この文書は、ツール実行の権限（許可 / 確認 / 拒否�
 - 判断は 1 つの `before_tool_callback`（App のプラグイン）で行う。ツールセットごとに `require_confirmation` のコーラブルを配る形（#177 の手順が前提にしている形）にはしない。配る箇所を 1 つ漏らせば外れる（`adaptive_agent.py:356-371` と `skill_tools.py:110-129` は今そうなっている）
 - プラグインは harness の有無に関係なく App に付ける。今の App のプラグインは `use_harness` のときだけ付く（`agent.py:111-116`）
 - deny はツールを実行せず、理由つきの Observation（callback の戻り値）で返す（AGENTS.md の Observation-Driven）
-- 呼び出し元が `dak:tools` で渡すツールも同じ callback を通る。確認なしで動かすなら、callback の規則で allow にする。ツールセットの設定で迂回しない。**これは #101 の決定ログ（2026-09-23）の「#136 のツールは規則の評価に合流させず、#136 が自分のツールセットに `require_confirmation=False` を付ける」を置き換える**
+- 呼び出し元が `dak:tools` で渡すツールも同じ callback を通る。確認なしで動かすなら、callback の規則で allow にする。ツールセットの設定で迂回しない。**これは、#136 のツールを規則の評価に合流させず #136 が自分のツールセットに `require_confirmation=False` を付けるという #101 の決め方を置き換える**
 - 規則は、ツール名だけでなく出どころ（どの MCP サーバのツールか）でも分けられる鍵で引く。MCP のツール名は接頭辞なし（#101 の決定ログ）なので、名前だけだと呼び出し元が渡したサーバの `write_file` と既定の mcp-server の `write_file` を区別できず、一方を allow にすると他方も通る。鍵の形（ツールが持つ接続先の URL、接頭辞など）は #101 で決める
   - 決めた形（#177）: 規則は `source × tool × pattern`（`agent/dak_agent/permission.py` の `Rule`）。`source` は McpTool の接続先 URL から求め、既定の mcp-server（`MCP_SERVER_URL`）は `default`、`DAK_ALLOWED_MCP_URLS` のサーバ（呼び出し元が `dak:tools` で渡すもの）は `caller`、それ以外の MCP サーバは URL そのもの、MCP でないツール（組み込み・スキルのローカルツール）は `local`。既定の規則は `local` と `caller` を allow（今の挙動と #136）、`default` を読み取り系だけ allow・残りは ask・`rm -rf` などは deny。読み取り系でも `.env` と作業範囲外のパス（絶対パス、`..` を通るパス）は ask（#109）。規則は `agent_config.yaml` の `permissions:` で足す（後勝ち）。同じ URL が既定と `DAK_ALLOWED_MCP_URLS` の両方にあれば `default` として扱う。`local` のうち `fetch_url`（x402 スキル）は ask（#728）で、継続許可は URL 全文の一致だけ。宛先の検査（内部アドレス・スキーム。`agent/dak_agent/outbound_url.py`）は規則より前にツールの中で必ず効き、承認でも越えない。支払いの `pay_x402`（x402 スキル）も ask（#416）で、継続許可（`always`）は記録しない（subject が "" なので、記録すると以後の全部の支払いが確認なしになる）。支払いは毎回確認する
   - 評価の順番（#178）: 1. Ulysses Pact（`enforcer.py` の計画）に無いツールは deny。2. 既定の規則（`DEFAULT_RULES`）→ `agent_config.yaml` の `permissions:` の順に並べ、一致した最後の規則（`run_command` はセグメントごとに評価して最も厳しいもの）。3. ask になった値のうち、利用者が確認に `always`（#100 の reply の `payload.mode`）で答えたもの（セッションの state の `dak_permission_always_rules`。呼び出しの文字列そのもの（引用符も含む）だけで、前方一致にもシェルが同じと読む別の書き方にも広げない）は allow。継続許可は ask を allow にするだけで、deny・計画外・分けられないコマンドには効かない。deny はツールを実行せず `denied_by_policy` の Observation、ask は ADK の確認（`adk_request_confirmation`）で保留する

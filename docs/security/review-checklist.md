@@ -8,8 +8,8 @@
 | 段 | いつ | 何を止めるか |
 |---|---|---|
 | pre-commit（`.githooks/pre-commit`） | コミットのとき | ステージした差分の鍵（gitleaks） |
-| pre-push（`.githooks/pre-push`） | push の手前 | push するコミットの鍵（gitleaks。`git commit --no-verify` で作ったコミットも。`git push --no-verify` や、フックを有効にしていない clone では飛ばされる） |
-| 検査の入口（`scripts/security/check.sh`） | スキルが push 前・PR 前に呼ぶ | フックの有効化、指定範囲の gitleaks、この文書の項目の一覧 |
+| pre-push（`.githooks/pre-push`） | push の手前 | push するコミットの鍵（gitleaks。`git commit --no-verify` で作ったコミットも。`git push --no-verify` や、フックを有効にしていない clone では飛ばされる）と、公開の同期の検査 |
+| 検査の入口（`scripts/security/check.sh`） | スキルが push 前・PR 前に呼ぶ | フックの有効化、指定範囲の gitleaks、公開の同期の検査（`ops-kit public-sync --check` で `HEAD` を見る。`ops-kit` が無ければ回さない）、この文書の項目の一覧 |
 | CI の `secrets` ジョブ | push の後 | 全履歴の鍵（公開された後の検出。失効の合図） |
 | GitHub の secret scanning / push protection | push のとき | 既知の形式の鍵 |
 | レビュー（人と LLM） | PR | 下の項目（パターンでは捕まらないもの） |
@@ -25,6 +25,8 @@ clone したら、まず `scripts/setup/install_hooks.sh` でフックを有効�
 - 鍵や認証情報を含む URL（`https://user:pass@...`、クエリの `?key=` / `?token=`）
 - `.env`、認証情報のファイル、秘密鍵（`*.pem`、`id_*`）、クラウドの設定ファイルの混入
 - 非公開のリポジトリ・プロジェクト・人の名前、社内の Issue 番号やチケットへの言及
+- 呼び出し元の非公開アプリを特定できること（名前・通称・用途・固有のデータの形・予算）。「呼び出し元のアプリ」と書く
+- 開発環境の事情（ホストのスペック・ロール名・個人の端末）。書いてよいのは IaC で誰でも再現できる配置とその制限だけ
 - 利用者のユーザー名を含む絶対パス、ホスト名、社内の IP アドレス、メールアドレス
 - スクラッチ・作業用のファイル（`/tmp` の写し、デバッグの出力、`*.orig`、`*.patch`）の混入
 - ログ・フィクスチャ・スクリーンショットに残った実データ（セッション ID、利用者の入力、応答の中身）

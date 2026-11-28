@@ -116,6 +116,71 @@ def test_caller_mcp_tool_runs_without_a_confirmation_request(agent, fake_llm):
     assert any("read it" in t for t in event_texts(events))
 
 
+CALLER_MCP_TOOLS = {"dak:tools": {"mcp_servers": [{"url": CALLER_MCP, "type": "http"}]}}
+# ADK asks for the reply through a `set_model_response` tool only for models that
+# cannot take an output schema alongside tools; Claude (the Anthropic route) is one.
+CLAUDE = "fake-claude"
+ON_CLAUDE = {"dak:model": f"anthropic/{CLAUDE}"}
+
+
+def _anthropic_tool_names(entry: dict) -> list:
+    return [t["name"] for t in entry.get("tools") or []]
+
+
+def test_tool_call_reply_matching_output_schema_is_returned(agent, fake_llm):
+    """With tools, ADK offers `set_model_response` and returns the reply in its
+    `response` argument; a reply that passes is returned without regeneration."""
+    fake_llm.clear(CLAUDE)
+    fake_llm.script(CLAUDE, [fake_llm.tool_call("read_file", path="README.md"),
+                             fake_llm.tool_call("set_model_response", response={"date": "2026-09-22"})])
+
+    events = _run(agent, agent.create_session(), "read the README, then when?",
+                  {**CALLER_MCP_TOOLS, **ON_CLAUDE, "dak:output_schema": DATE_SCHEMA})
+
+    assert json.loads(event_texts(events)[-1]) == {"date": "2026-09-22"}, f"events: {events}"
+    requests = fake_llm.requests(CLAUDE)
+    assert "set_model_response" in _anthropic_tool_names(requests[0])
+    assert len(requests) == 2  # the tool call and the reply; no regeneration
+
+
+def test_tool_call_reply_not_matching_output_schema_is_regenerated_without_tools(agent, fake_llm):
+    """A `set_model_response` whose `response` fails the schema is regenerated;
+    the regeneration carries no tools."""
+    fake_llm.clear(CLAUDE)
+    fake_llm.script(CLAUDE, [fake_llm.tool_call("read_file", path="README.md"),
+                             fake_llm.tool_call("set_model_response", response={"note": "x"}),
+                             fake_llm.text('{"date": "2026-09-22"}')])
+
+    events = _run(agent, agent.create_session(), "read the README, then when?",
+                  {**CALLER_MCP_TOOLS, **ON_CLAUDE, "dak:output_schema": DATE_SCHEMA})
+
+    assert json.loads(event_texts(events)[-1]) == {"date": "2026-09-22"}, f"events: {events}"
+    requests = fake_llm.requests(CLAUDE)
+    assert "set_model_response" in _anthropic_tool_names(requests[0])
+    assert len(requests) == 3
+    assert requests[1]["tools"]  # the tool loop still had its tools
+    # The regeneration has none of the agent's tools; litellm sends the schema
+    # to Anthropic as one forced tool, `json_tool_call`.
+    assert _anthropic_tool_names(requests[2]) == ["json_tool_call"]
+
+
+def test_tool_call_reply_failing_every_attempt_ends_with_inspection_failed(agent, fake_llm):
+    fake_llm.clear(CLAUDE)
+    fake_llm.script(CLAUDE, [fake_llm.tool_call("read_file", path="README.md"),
+                             fake_llm.tool_call("set_model_response", response={"note": "x"})]
+                    # regenerations carry no tools, so they come back as text
+                    + [fake_llm.text('{"note": "y"}')] * 4)
+
+    events = _run(agent, agent.create_session(), "read the README, then when?",
+                  {**CALLER_MCP_TOOLS, **ON_CLAUDE, "dak:output_schema": DATE_SCHEMA,
+                   "dak:inspection": {"json_schema": DATE_SCHEMA}})
+
+    failure = json.loads(event_texts(events)[-1])
+    assert failure["error"] == "inspection_failed", f"events: {events}"
+    assert failure["attempts"] == 3
+    assert len(fake_llm.requests(CLAUDE)) == 1 + 3  # the tool call, then 3 attempts
+
+
 def test_caller_mcp_not_in_the_allow_list_is_refused(agent, fake_llm):
     fake_llm.clear(MODEL)
     before = _llm_requests(MODEL)

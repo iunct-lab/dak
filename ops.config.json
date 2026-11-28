@@ -66,16 +66,10 @@
       "hint": "`#N（要望のどの部分か）` か `なし（理由）`"
     }
   },
-  "storyPoints": [
-    1,
-    2,
-    3,
-    5,
-    8
-  ],
   "publicSync": {
     "target": "iunct-lab/dak",
     "exclude": [".claude/settings.json", ".github/CODEOWNERS"],
+    "allowRefs": [".claude/settings.json", ".github/CODEOWNERS"],
     "rewrite": []
   }
 }

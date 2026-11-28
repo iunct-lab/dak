@@ -79,7 +79,7 @@ Docker を使わず、mcp-server のプロセスの中でセッションごと�
    - TTL の破棄: `lifespan` の起動時に `sweep()` し、`min(SANDBOX_TTL_SECONDS, 60)` 秒ごとに `reap_expired()` を呼ぶループを回し、停止時に `destroy_all()` する。呼び出しが来ないときも TTL 後に破棄される
    - 「最後の利用」は呼び出しの始まり（`ensure_session`）の時刻。それでも実行中の呼び出しのセッションは消えない: ツールの本体は `async def` の中で同期の `subprocess.run` / ファイル I/O をするので、その間 event loop は塞がり、`lifespan` の reaper は呼び出しの合間にしか走らない。ツールをスレッドや非同期の実行に変えるなら、実行中の呼び出しの数を持って reaper に飛ばさせる
    - `docker-compose.yml` は、利用者がソケットのマウントを承認するまで変えない（#284 の「着手前に確認」）。`mcp-server/Dockerfile` には `sandbox.py` のコピーと `docker` CLI を足す（CLI だけではホストに届かない。届くのはソケットをマウントしたときだけ）
-3. **ソケットを承認されたら**（`## 判断待ち` の A。2026-09-30 に A と回答）
+3. **ソケットを承認されたら**（#20 の A を採った）
    - ソケットのマウントは基本の `docker-compose.yml` に入れず、opt-in の上書きファイル（`docker-compose.sandbox.yml`。`SANDBOX_MODE=docker` とソケットを一緒に設定する）に置く。基本の構成でソケットが見えることは無い
    - mcp-server は、ソケット（`/var/run/docker.sock`）が見えるのに `SANDBOX_MODE` が `docker` でなければ起動を拒む（上の「リスク」: 隔離の外の `run_command` がホストの root 相当になる組み合わせを作らない）。拒むのはコンテナの中（`/.dockerenv` がある）だけ: mcp-server をホストで直接動かす開発者の機械には普通ソケットがあり、そこは開発者自身の権限で動くので、ソケットが増やす権限は無い（`sandbox.check_socket_exposure`、#507）
    - rootless の Docker はソケットの場所が違うので、マウント元は `DAK_DOCKER_SOCKET`（既定 `/var/run/docker.sock`）で変えられる。コンテナの中のパスは `/var/run/docker.sock` に固定する
@@ -109,7 +109,7 @@ Docker を使わず、mcp-server のプロセスの中でセッションごと�
 - runsc で効かない引数と上乗せ（`execution-isolation-options.md` の 4 節「gVisor と runc（要件どおりのカーネル、#565）」）: `--memory` と `--cpus` は効く。`--pids-limit` は sandbox のホスト側のスレッドを数えるので、ゲストのスレッドには効かない（ゲストのプロセスは約 50 個で `ENOMEM` で止まる）。sandbox の中の cgroupfs は `pids.max` を `max` と見せる。上乗せは 1 回あたり 0.02〜0.13 秒、Python の処理が約 1 割
 - 上限の要件（PBI #565 の条件 3）: SANDBOX_RUNTIME を指定したときだけ --ulimit nproc=128 も足す（選択肢 A）。`SANDBOX_RUNTIME` を指定したときは `--ulimit=nproc=<SANDBOX_PIDS_LIMIT>` も付け、ゲストのスレッドにもセッションごとの上限をかける（runsc では sandbox の中のカーネルが数える）。既定の runc には付けない（runc の `RLIMIT_NPROC` はホストのユーザーごとに数え、全セッションが同じ `nobody` なので、セッションをまたいで合算される）
 
-## 利用者の判断（#20 の `## 判断待ち`）
+## 判断（#20）
 
 問い: mcp-server に Docker ソケットを見せて `docker` モードを使えるようにするか。
 
@@ -117,7 +117,7 @@ Docker を使わず、mcp-server のプロセスの中でセッションごと�
 - B: compose ではマウントしない。`docker` モードは mcp-server をホストで直接動かしたときだけ使える。compose では `off` / `inproc` だけ（受け入れ条件 2 は compose の構成では満たさない）
 - C: `docker` モードをやめ、`inproc` だけにする。受け入れ条件 2 は満たさない（PBI のスコープを変える）
 
-どれを選んでも、#283 と #284 のうち `off` / `inproc` の部分は同じなので、回答を待たずに進める（#20 の決定ログ 2026-09-30）。
+A を採った（決定 3）。どれを選んでも、#283 と #284 のうち `off` / `inproc` の部分は同じなので、回答を待たずに進めた（#20）。
 
 ## 確かめたこと
 

@@ -156,7 +156,7 @@ Get agent capabilities.
 | `LANGFUSE_SECRET_KEY` | No | - | Langfuse secret key for monitoring |
 | `LANGFUSE_BASE_URL` | No | `https://cloud.langfuse.com` | Langfuse API endpoint |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | No | - | OTLP/HTTP endpoint the GenAI spans are sent to (any OTel backend). Unset = nothing is sent |
-| `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` | No | - | `SPAN_ONLY` puts the tool call's arguments on its span (`gen_ai.tool.call.arguments`). Unset = no content |
+| `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` | No | - | `SPAN_ONLY` puts the prompts and replies (`gen_ai.input.messages` / `gen_ai.output.messages`) and the tool call's arguments and result (`gen_ai.tool.call.arguments` / `gen_ai.tool.call.result`) on the spans. Unset = no content |
 | `AGENT_CARD_SIGNING_KEY_FILE` | No | - | Path of the PEM private key (EC P-256) the Agent Card is signed with. Unset = not signed |
 | `AGENT_CARD_SIGNING_KID` | No | `AGENT_NAME` | `kid` of the card's signature |
 
@@ -175,7 +175,7 @@ OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 
 The same endpoint also receives the agent's metrics and logs (`/v1/metrics`, `/v1/logs`), as the standard OTel variables define. Without `OTEL_EXPORTER_OTLP_ENDPOINT` nothing is sent. An endpoint that cannot be reached does not fail a run.
 
-**Message content is off by default.** Prompts, replies and tool arguments are not put on the spans. `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY` adds the tool call's arguments to the `execute_tool` span as `gen_ai.tool.call.arguments`; they are sent as they are (no redaction), so opt in only for a backend you trust.
+**Message content is off by default.** Prompts, replies, tool arguments and tool results are not put on the spans. `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY` makes google-adk put the prompts and replies on the model-call spans (`gen_ai.input.messages` / `gen_ai.output.messages`) and the tool call's arguments and result on the `execute_tool` span (`gen_ai.tool.call.arguments` / `gen_ai.tool.call.result`). google-adk redacts credentials inside a tool result but sends everything else as it is, so opt in only for a backend you trust. Since google-adk 2.13 this is all done by google-adk itself; before, DAK added only the arguments.
 
 **With Langfuse** ([langfuse.com](https://langfuse.com)): set the keys below and the same spans also reach `<LANGFUSE_BASE_URL>/api/public/otel`, in addition to the OTLP endpoint if you set one. Both share one tracer provider, so the content setting applies to both: with Langfuse keys set, Langfuse's own view (OpenInference attributes, with prompts and replies) is kept as it was.
 

@@ -111,6 +111,90 @@ def test_scripted_thinking_is_returned_signed(fake_llm):
     assert body["stop_reason"] == "end_turn"
 
 
+BETA = "message-threads-2026-08-12"
+TOOL = {"name": "get_time", "input_schema": {"type": "object", "properties": {}}}
+
+
+def _thread_post(thread: dict, **body) -> httpx.Response:
+    return httpx.post(f"{FAKE_LLM_URL}/v1/messages", json={
+        "model": f"anthropic/{CLAUDE}", "max_tokens": 16, "thread": thread, **body,
+    }, headers={"anthropic-beta": BETA}, timeout=10.0)
+
+
+def _create(text: str = "hello") -> dict:
+    resp = _thread_post({"type": "create"}, system="sys A", tools=[TOOL],
+                        messages=[{"role": "user", "content": text}])
+    assert resp.status_code == 200
+    return resp.json()
+
+
+def test_anthropic_thread_create_continue(fake_llm):
+    fake_llm.clear(CLAUDE)
+    fake_llm.script(CLAUDE, [fake_llm.text("one"), fake_llm.text("two"), fake_llm.text("three")])
+    first = _create()
+    second = _thread_post({"type": "continue", "previous_message_id": first["id"]},
+                          messages=[{"role": "user", "content": "more"}])
+    assert second.status_code == 200
+    assert second.json()["content"] == [{"type": "text", "text": "two"}]
+    # A continue can continue from a continue's response too.
+    third = _thread_post({"type": "continue", "previous_message_id": second.json()["id"]},
+                         messages=[{"role": "user", "content": "again"}])
+    assert third.status_code == 200 and third.json()["content"][0]["text"] == "three"
+
+    log = _recorded_claude()
+    assert [r["thread"] for r in log] == [
+        {"type": "create"},
+        {"type": "continue", "previous_message_id": first["id"]},
+        {"type": "continue", "previous_message_id": second.json()["id"]},
+    ]
+    assert [r["beta"] for r in log] == [BETA] * 3
+    # Logged as received: only the new messages, no system / tools.
+    assert [len(r["messages"]) for r in log] == [1, 1, 1]
+    assert log[0]["system"] == "sys A" and log[0]["tools"] == [TOOL]
+    assert log[1]["system"] is None and log[1]["tools"] == []
+    assert log[2]["messages"] == [{"role": "user", "content": "again"}]
+
+
+def test_anthropic_thread_continue_unknown_404(fake_llm):
+    fake_llm.clear(CLAUDE)
+    resp = _thread_post({"type": "continue", "previous_message_id": "msg_nope"},
+                        messages=[{"role": "user", "content": "more"}])
+    assert resp.status_code == 404
+    assert resp.json()["type"] == "error"
+    assert resp.json()["error"]["type"] == "not_found_error"
+    # An id that is not a string is unknown too (not a 500).
+    resp = _thread_post({"type": "continue", "previous_message_id": ["msg_nope"]},
+                        messages=[{"role": "user", "content": "more"}])
+    assert resp.status_code == 404
+    # An expired thread is just as unknown.
+    first = _create()
+    assert httpx.post(f"{FAKE_LLM_URL}/threads/expire", timeout=10.0).status_code == 200
+    resp = _thread_post({"type": "continue", "previous_message_id": first["id"]},
+                        messages=[{"role": "user", "content": "more"}])
+    assert resp.status_code == 404
+    # Clearing the model's script drops its threads too.
+    second = _create()
+    fake_llm.clear(CLAUDE)
+    resp = _thread_post({"type": "continue", "previous_message_id": second["id"]},
+                        messages=[{"role": "user", "content": "more"}])
+    assert resp.status_code == 404
+
+
+def test_anthropic_thread_continue_with_system_400(fake_llm):
+    fake_llm.clear(CLAUDE)
+    first = _create()
+    cont = {"type": "continue", "previous_message_id": first["id"]}
+    msgs = [{"role": "user", "content": "more"}]
+    for extra in ({"system": "sys B"}, {"tools": [TOOL]}):
+        resp = _thread_post(cont, messages=msgs, **extra)
+        assert resp.status_code == 400
+        assert resp.json()["error"]["type"] == "invalid_request_error"
+
+
+def _recorded_claude() -> list:
+    return httpx.get(f"{FAKE_LLM_URL}/requests/{CLAUDE}", timeout=10.0).json()
+
+
 def test_anthropic_route_reaches_messages_endpoint(agent, fake_llm):
     fake_llm.clear("fake-claude")
     fake_llm.script("fake-claude", [fake_llm.text("claude says hi")])

@@ -47,18 +47,23 @@ import logging
 import os
 import re
 import time
+import zlib
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any, Dict, MutableMapping, Optional, Tuple
 
+import httpx
 from google.adk.apps.app import EventsCompactionConfig
 from google.adk.apps.llm_event_summarizer import LlmEventSummarizer
 from google.adk.events.event import Event
 from google.adk.events.event_actions import EventActions, EventCompaction
+from google.adk.models.lite_llm import LiteLlm, LiteLLMClient
 from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
 from google.adk.plugins.base_plugin import BasePlugin
 from google.adk.tools import FunctionTool
 from google.genai import types
+from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 
 from . import builtin_tools, hooks, profiles
 from .config import get_litellm_model_name
@@ -73,6 +78,10 @@ READ_TOOL_OUTPUT_NAME = "read_tool_output"
 STATE_COMPACTION_COUNT = "dak_compaction_count"
 STATE_RECOMMEND_NEW_SESSION = "dak_recommend_new_session"
 STATE_LAST_REQUEST_SHAPE = "dak_harness_last_request_shape"  # digests of the last request sent (#765)
+# Anthropic message threads (beta): {"invocation_id", "model", "message_id", "sent_count"} of the
+# thread the current invocation's tool loop runs on. Never used across turns (it expires).
+STATE_THREAD = "dak_harness_thread"
+THREAD_BETA_HEADER = "message-threads-2026-08-12"
 
 # Fraction of the context window a single tool result may occupy. Several
 # results usually accumulate before compaction can run, so keep it small.
@@ -200,6 +209,8 @@ class HarnessSettings:
     max_tools: Optional[int] = None
     # Only resolved from the profile. Replaces the startup base instruction (PBI #750).
     instruction: Optional[str] = None
+    # Run an Anthropic model's tool loop on a message thread (beta, outside ZDR). Env only.
+    message_threads: bool = False
 
     @classmethod
     def from_env(cls, model_name: str) -> "HarnessSettings":
@@ -233,6 +244,7 @@ class HarnessSettings:
             tool_allowlist=tuple(allowlist) if allowlist is not None else None,
             max_tools=p("max_tools"),
             instruction=p("instruction"),
+            message_threads=message_threads_enabled(),
         )
 
     @property
@@ -285,6 +297,11 @@ class HarnessSettings:
         in chars at the same pessimistic ~1 char/token as tool output."""
         budget = int(self.context_window * _PLAN_WINDOW_FRACTION)
         return max(_MIN_PLAN_CHARS, min(_MAX_PLAN_CHARS, budget))
+
+
+def message_threads_enabled() -> bool:
+    """The setting, and the context harness that runs the thread (its callbacks) is on."""
+    return os.getenv("DAK_ANTHROPIC_MESSAGE_THREADS", "false").lower() == "true" and harness_enabled()
 
 
 def harness_enabled() -> bool:
@@ -815,10 +832,57 @@ def _fixed_request_tokens(llm_request) -> int:
             total += estimate_tokens(str(si))
     for tool in config.tools or []:
         try:
+            declarations = tool.function_declarations
+        except AttributeError:
+            declarations = None
+        if declarations:
+            total += sum(_declaration_request_tokens(d) for d in declarations)
+            continue
+        try:
             total += estimate_tokens(tool.model_dump_json(exclude_none=True))
         except Exception:
             total += estimate_tokens(str(tool))
     return total
+
+
+def _schema_json(schema):
+    """A genai `Schema` (or JSON-schema dict) as the camelCase JSON the provider sees."""
+    if isinstance(schema, types.Schema):
+        return schema.model_dump(mode="json", by_alias=True, exclude_none=True)
+    return schema
+
+
+def _declaration_request_tokens(declaration) -> int:
+    """Tokens of one tool declaration in the OpenAI `tools` form LiteLLM sends.
+
+    The genai JSON (`model_dump_json`) is shaped differently (extra keys,
+    snake_case), so counting it drifts from what the provider is charged for.
+    The OpenAI form has no field for the result schema, so LiteLLM renders it
+    into the description (up to 1024 characters); that text is counted too.
+    Falls back to the genai JSON when the OpenAI shape cannot be built.
+    """
+    try:
+        if declaration.parameters_json_schema is not None:
+            parameters = declaration.parameters_json_schema
+        elif declaration.parameters is not None:
+            parameters = _schema_json(declaration.parameters)
+        else:
+            parameters = {"type": "object", "properties": {}}
+        description = declaration.description or ""
+        response = _schema_json(declaration.response_json_schema or declaration.response)
+        if response and set(response) - {"type"}:
+            rendered = f"{description}\nReturns a value conforming to this schema: " + json.dumps(
+                response, sort_keys=True, separators=(",", ":"), default=str)
+            if len(rendered) <= 1024:
+                description = rendered
+        function = {"name": declaration.name, "description": description, "parameters": parameters}
+        return estimate_tokens(json.dumps({"type": "function", "function": function},
+                                          ensure_ascii=False, default=str))
+    except Exception:
+        try:
+            return estimate_tokens(declaration.model_dump_json(exclude_none=True))
+        except Exception:
+            return estimate_tokens(str(declaration))
 
 
 _DROP_PART = types.Part()  # marker: remove the part entirely
@@ -935,13 +999,277 @@ def _is_anthropic_model(model: Any) -> bool:
     return isinstance(model, str) and (model.startswith("anthropic/") or "claude" in model.lower())
 
 
+# The call's own box: before_model_callback sets it, the response hook writes the
+# reply's id into it, after_model_callback reads it. LiteLlm is shared by every
+# session, so the id is never kept on the client or the hook (see
+# docs/design/anthropic-message-threads.md). The box is mutated, not re-set,
+# so a copied context (create_task) still reaches the reader.
+_THREAD_CALL: ContextVar[Optional[dict]] = ContextVar("dak_thread_call", default=None)
+
+
+def _message_start_id(head: bytes) -> Tuple[bool, Optional[str]]:
+    """(done, id) from the first event of a stream: ``message_start`` carries
+    the reply's ``message.id``. Done once the first event with data is complete
+    (comment-only blocks such as a keep-alive are skipped)."""
+    text = head.replace(b"\r\n", b"\n").replace(b"\r", b"\n")  # SSE ends lines with CRLF, LF or CR
+    while True:
+        end = text.find(b"\n\n")
+        if end < 0:
+            return False, None
+        data = b"".join(line[5:].strip() for line in text[:end].split(b"\n") if line.startswith(b"data:"))
+        if data:
+            break
+        text = text[end + 2:]
+    try:
+        event = json.loads(data)
+    except ValueError:
+        return True, None
+    message = event.get("message") if isinstance(event, dict) and event.get("type") == "message_start" else None
+    message_id = message.get("id") if isinstance(message, dict) else None
+    return True, message_id if isinstance(message_id, str) and message_id.startswith("msg_") else None
+
+
+
+class _MessageIdSniffer(httpx.AsyncByteStream):
+    """Passes a streamed (SSE) reply on as it comes and keeps the id of its
+    first event (``message_start``), from at most the first 64 KiB. The bytes
+    here are the transport's: a gzip body is inflated for the search only; any
+    other encoding gives no id (the next request then creates)."""
+
+    _HEAD_LIMIT = 64 * 1024
+
+    def __init__(self, inner, box: dict, encoding: str = "") -> None:
+        self._inner, self._box, self._head = inner, box, b""
+        encoding = encoding.strip().lower()
+        self._inflate = (zlib.decompressobj(zlib.MAX_WBITS | 16) if encoding == "gzip"
+                         else None if encoding in ("", "identity") else False)
+        self._done = self._inflate is False
+
+    def _plain(self, chunk: bytes, room: int) -> bytes:
+        if self._inflate is None:
+            return chunk[:room]
+        try:
+            plain = self._inflate.decompress(chunk, room)  # never more than the head can still hold
+        except zlib.error:
+            self._done = True
+            return b""
+        if self._inflate.eof:
+            self._done = True  # bytes after the gzip member are not searched (nor kept)
+        return plain
+
+    async def __aiter__(self):
+        async for chunk in self._inner:
+            if not self._done:
+                self._head += self._plain(chunk, self._HEAD_LIMIT - len(self._head))
+                stopped = self._done
+                self._done, message_id = _message_start_id(self._head)
+                self._done = self._done or stopped
+                if message_id:
+                    self._box["id"] = message_id
+                if self._done or len(self._head) >= self._HEAD_LIMIT:
+                    self._done, self._head, self._inflate = True, b"", None  # let go
+            yield chunk
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+async def _capture_message_id(response) -> None:
+    """httpx response hook: LiteLLM and ADK drop Anthropic's ``msg_...`` id."""
+    box = _THREAD_CALL.get()
+    if box is None or response.status_code != 200:
+        return
+    content_type = response.headers.get("content-type", "").lower()
+    if "text/event-stream" in content_type:
+        # not read here: that would hold it back
+        response.stream = _MessageIdSniffer(response.stream, box, response.headers.get("content-encoding", ""))
+        return
+    if "json" not in content_type:
+        return
+    try:
+        await response.aread()
+        message_id = response.json().get("id")
+        box["id"] = message_id if isinstance(message_id, str) and message_id.startswith("msg_") else None
+    except Exception:
+        logger.debug("Context harness: no message id in the response", exc_info=True)
+
+
+class ThreadingLiteLLMClient(LiteLLMClient):
+    """LiteLLM client for a thread-enabled Anthropic model. ADK has no way to
+    pass a per-request ``thread=`` to completion (``extra_body`` does not reach
+    Anthropic's request body), so the callback puts it in ``extra_body`` and it
+    is moved to the top-level argument here; the reply's id is read from the
+    HTTP response."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._http = AsyncHTTPHandler(event_hooks={"response": [_capture_message_id]})
+
+    async def acompletion(self, model, messages, tools, **kwargs):
+        extra_body = kwargs.get("extra_body")
+        if isinstance(extra_body, dict) and "thread" in extra_body:
+            rest = {k: v for k, v in extra_body.items() if k != "thread"}
+            kwargs["thread"] = extra_body["thread"]
+            kwargs.pop("extra_body")
+            if rest:
+                kwargs["extra_body"] = rest
+            kwargs["client"] = self._http
+        return await super().acompletion(model=model, messages=messages, tools=tools, **kwargs)
+
+
+def _uses_message_threads(model: Any) -> bool:
+    """Message threads are a feature of Anthropic's own API: only a model LiteLLM
+    calls there (``anthropic/…``), not Claude on Bedrock or Vertex
+    (``_is_anthropic_model`` is wider: it is about Claude's thinking rules)."""
+    return isinstance(model, str) and model.startswith("anthropic/")
+
+
+def lite_llm_for(litellm_model: str) -> LiteLlm:
+    """The LiteLlm for a model: the startup one and every per-call `dak:model`
+    alike. With the setting on, an Anthropic API model gets the thread client
+    and the beta header; any other model, or the setting off, is built as before."""
+    if message_threads_enabled() and _uses_message_threads(litellm_model):
+        return LiteLlm(model=litellm_model, llm_client=ThreadingLiteLLMClient(),
+                       extra_headers={"anthropic-beta": THREAD_BETA_HEADER})
+    return LiteLlm(model=litellm_model)
+
+
+def _set_thread_options(llm_request, thread: dict) -> None:
+    config = llm_request.config
+    options = config.http_options or types.HttpOptions()
+    options.extra_body = {**(options.extra_body or {}), "thread": thread}
+    config.http_options = options
+
+
+def _clear_thread_options(llm_request) -> None:
+    options = llm_request.config.http_options
+    if options is not None and options.extra_body:
+        rest = {k: v for k, v in options.extra_body.items() if k != "thread"}
+        options.extra_body = rest or None
+
+
+def _thread_type(llm_request) -> Optional[str]:
+    options = getattr(getattr(llm_request, "config", None), "http_options", None)
+    thread = (getattr(options, "extra_body", None) or {}).get("thread")
+    return thread.get("type") if isinstance(thread, dict) else None
+
+
+def _is_thread_not_found(error: BaseException) -> bool:
+    """A continue whose thread is gone (expired, 5 minutes) is answered 404 not_found_error."""
+    return getattr(error, "status_code", None) == 404 or type(error).__name__ == "NotFoundError"
+
+
+_ANTHROPIC_TOOL_NAME = re.compile(r"[a-zA-Z0-9_-]{1,128}")
+
+
+def _tool_names_kept(llm_request) -> bool:
+    """Whether LiteLLM sends every tool under its own name. A name it must
+    rewrite for Anthropic (a dot, say) is mapped back from the request's own
+    tools, which a continue does not send; such a request is sent whole."""
+    for tool in getattr(llm_request.config, "tools", None) or []:
+        for declaration in getattr(tool, "function_declarations", None) or []:
+            if not _ANTHROPIC_TOOL_NAME.fullmatch(declaration.name or ""):
+                return False
+    return True
+
+
+def apply_message_thread(callback_context, llm_request, settings, changed: bool) -> str:
+    """Put an Anthropic model's request on its invocation's message thread:
+    "create" (the whole request), "continue" (only what is new since the last
+    reply, no system or tools) or "off". `changed` is `prefix_changed` of the
+    whole request: the thread cannot carry on after the earlier parts changed.
+    Not for other providers, nor without the setting."""
+    if not settings.message_threads or not _uses_message_threads(getattr(llm_request, "model", None)):
+        _THREAD_CALL.set(None)  # no box of an earlier call for after_model_callback to read
+        return "off"
+    state = callback_context.state
+    prev = state.get(STATE_THREAD)
+    contents = llm_request.contents or []
+    box: dict = {"id": None}
+    delta = None
+    if (isinstance(prev, dict) and prev.get("invocation_id") == callback_context.invocation_id
+            and prev.get("model") == llm_request.model and prev.get("message_id") and not changed
+            and _tool_names_kept(llm_request)):
+        delta = contents[prev.get("sent_count", len(contents)):]
+        if delta and delta[0].role == "model":
+            delta = delta[1:]  # the reply the thread already holds
+    state[STATE_THREAD] = {"invocation_id": callback_context.invocation_id, "model": llm_request.model,
+                           "message_id": None, "sent_count": len(contents)}
+    if not delta:
+        _set_thread_options(llm_request, {"type": "create"})
+        _THREAD_CALL.set(box)
+        return "create"
+    box["full"] = (list(contents), llm_request.config.system_instruction, llm_request.config.tools)
+    llm_request.contents = delta
+    llm_request.config.system_instruction = None
+    llm_request.config.tools = None
+    _set_thread_options(llm_request, {"type": "continue", "previous_message_id": prev["message_id"]})
+    _THREAD_CALL.set(box)
+    return "continue"
+
+
+def _is_call_turn(content) -> bool:
+    parts = content.parts or []
+    return (content.role == "model" and any(p.function_call for p in parts)
+            and all(p.function_call or p.thought for p in parts))
+
+
+def _is_response_turn(content) -> bool:
+    parts = content.parts or []
+    return bool(parts) and all(p.function_response for p in parts)
+
+
+def _answers(call_turn, response_turn) -> bool:
+    """Every function_call of `call_turn` has its function_response in `response_turn` (by id, else name)."""
+    def key(fc):
+        return fc.id or fc.name
+    calls = sorted(key(p.function_call) for p in call_turn.parts if p.function_call)
+    answers = sorted(key(p.function_response) for p in response_turn.parts)
+    return calls == answers
+
+
+def _fold_tool_pairs(contents: list, protected_from: int, total: int, budget_tokens: int):
+    """Fourth pass of `fit_request_to_budget`: remove the oldest tool-call turn
+    plus its response turn as a pair (so no call is left without its response)
+    until the request fits, and note how many calls went in one text part
+    appended to the first user turn (a separate turn would put two user turns
+    in a row, which Gemini / Anthropic reject or merge). Returns (total, folded)."""
+    marker_tokens = estimate_tokens("[999 earlier tool calls omitted]")
+    kept, folded, index = [], 0, 0
+    while index < len(contents):
+        if (index + 1 < protected_from and total + marker_tokens > budget_tokens
+                and _is_call_turn(contents[index]) and _is_response_turn(contents[index + 1])
+                and _answers(contents[index], contents[index + 1])):
+            total -= _content_tokens(contents[index]) + _content_tokens(contents[index + 1])
+            folded += sum(1 for p in contents[index].parts if p.function_call)
+            index += 2
+            continue
+        kept.append(contents[index])
+        index += 1
+    if not folded:
+        return total, 0
+    marker = types.Part(text=f"[{folded} earlier tool calls omitted]")
+    unprotected = len(kept) - (len(contents) - protected_from)  # never touch the newest turns
+    first_user = next((i for i, c in enumerate(kept[:unprotected])
+                       if c.role == "user" and any(p.text for p in c.parts or [])), None)
+    if first_user is None and kept and kept[0].role == "user" and unprotected > 0:
+        first_user = 0  # no text turn: still join the leading user turn rather than add a second one
+    if first_user is None:
+        kept.insert(0, types.Content(role="user", parts=[marker]))
+    else:
+        old = kept[first_user]
+        kept[first_user] = types.Content(role="user", parts=[*(old.parts or []), marker])
+    contents[:] = kept
+    return total + _part_tokens(marker), folded
+
+
 def fit_request_to_budget(llm_request, budget_tokens: int, keep_last: int = 2) -> int:
     """Elide the oldest tool payloads / long texts until the request fits.
 
     Contents are replaced, never mutated in place: ADK builds the request from
     the session's own Content objects, so in-place edits would corrupt history.
     The newest `keep_last` contents (the turn being answered) are untouched.
-    Returns the number of parts elided.
+    Returns the number of parts elided (a folded tool call counts once).
     """
     contents = llm_request.contents or []
     fixed = _fixed_request_tokens(llm_request)
@@ -977,6 +1305,11 @@ def fit_request_to_budget(llm_request, budget_tokens: int, keep_last: int = 2) -
                 new_parts = [types.Part(text="[thoughts elided]")]  # never leave an empty turn
             if changed:
                 contents[index] = types.Content(role=content.role, parts=new_parts)
+
+    if total > budget_tokens:
+        # Fourth pass: the tool loop itself (calls + responses) is too long; fold the oldest pairs.
+        total, folded = _fold_tool_pairs(contents, max(0, len(contents) - keep_last), total, budget_tokens)
+        elided += folded
 
     if total > budget_tokens:
         logger.warning(
@@ -1485,26 +1818,88 @@ class ContextHarnessPlugin(BasePlugin):
         budget = settings.request_token_budget
         keep_last = _tail_keep_count(llm_request.contents or [], settings.tail_reserve_tokens,
                                      budget - _fixed_request_tokens(llm_request))
-        fit_request_to_budget(llm_request, budget, keep_last=keep_last)
-        self._drop_signed_thoughts_after_change(callback_context, llm_request)
+        elided = fit_request_to_budget(llm_request, budget, keep_last=keep_last)
+        changed = self._drop_signed_thoughts_after_change(callback_context, llm_request)
+        # An elision may have rewritten the reply the thread holds (the request's newest model
+        # turn, which prefix_changed does not see): send the whole request then.
+        apply_message_thread(callback_context, llm_request, settings, changed or bool(elided))  # last: it cuts the request
+        return None
+
+    async def after_model_callback(self, *, callback_context, llm_response) -> None:
+        """Keep the reply's id (read from the HTTP response by the thread client)
+        as the thread the next request continues."""
+        box = _THREAD_CALL.get()
+        thread = callback_context.state.get(STATE_THREAD)
+        if box is not None and box.get("id") and isinstance(thread, dict):
+            callback_context.state[STATE_THREAD] = {**thread, "message_id": box["id"]}
         return None
 
     @staticmethod
-    def _drop_signed_thoughts_after_change(callback_context, llm_request) -> None:
+    def _drop_signed_thoughts_after_change(callback_context, llm_request) -> bool:
         """Claude 5.5 answers 400 to a signed thinking block sent back in a
         request whose system, tools or earlier turns changed since the last
         one (#765). A mode switch, a compaction, an elision or a prune changes
         them, so drop the signed thoughts then. Other providers (Gemini) keep
-        theirs: their signature is state the next call needs."""
+        theirs: their signature is state the next call needs. Returns whether
+        the earlier parts changed (the whole request's shape is what is saved,
+        before a message thread cuts it down)."""
         if not _is_anthropic_model(getattr(llm_request, "model", None)):
-            return
+            return False
         state = callback_context.state
-        if prefix_changed(state.get(STATE_LAST_REQUEST_SHAPE), llm_request):
+        prev = state.get(STATE_LAST_REQUEST_SHAPE)
+        changed = prefix_changed(prev, llm_request)
+        if changed:
             dropped = drop_signed_thoughts(llm_request)
             if dropped:
                 logger.info("Context harness: the request's earlier parts changed; dropped %d signed thought(s)",
                             dropped)
+                # After one change every later request drops the same thoughts again (history still
+                # holds them); what is sent then matches the last one, so a thread can go on.
+                changed = prefix_changed(prev, llm_request)
         state[STATE_LAST_REQUEST_SHAPE] = request_shape(llm_request)
+        return changed
+
+    @staticmethod
+    def _restore_whole_request(callback_context, llm_request) -> bool:
+        """Undo a continue's cut: the whole request (what `box["full"]` kept) as
+        a new thread. False when the request was not cut."""
+        box = _THREAD_CALL.get()
+        if not box or "full" not in box:
+            return False
+        contents, system, tools = box.pop("full")
+        llm_request.contents, llm_request.config.system_instruction, llm_request.config.tools = list(contents), system, tools
+        _set_thread_options(llm_request, {"type": "create"})
+        callback_context.state[STATE_THREAD] = {"invocation_id": callback_context.invocation_id,
+                                                "model": llm_request.model, "message_id": None,
+                                                "sent_count": len(contents)}
+        box["id"] = None
+        return True
+
+    async def _recreate_thread(self, callback_context, llm_request, error) -> Optional[LlmResponse]:
+        """Send the whole request again, once, as a new thread. Not an error path
+        of its own: a failure now is raised as it is."""
+        if not self._restore_whole_request(callback_context, llm_request):
+            return None
+        from . import call_config  # one-way: call_config never imports harness
+        logger.info("Context harness: the message thread expired; sending the whole request as a new one: %s", error)
+        reached = call_config.turn_limit_reached(callback_context)  # a new call is a call of the turn
+        if reached is not None:
+            return LlmResponse(content=types.Content(role="model", parts=[types.Part(text=json.dumps(reached))]),
+                               turn_complete=True)
+        call_config.count_llm_call(callback_context, llm_request)
+        invocation = callback_context._invocation_context
+        invocation.increment_llm_call_count()
+        try:
+            async for llm_response in invocation.agent.canonical_model.generate_content_async(llm_request, stream=False):
+                if llm_response.content:
+                    return llm_response
+        except Exception as e:
+            if not is_context_overflow_error(e):
+                raise
+            # the whole request is too big: the size retry, as for any request
+            return await self.on_model_error_callback(callback_context=callback_context, llm_request=llm_request,
+                                                      error=e)
+        return None
 
     async def on_model_error_callback(self, *, callback_context, llm_request, error) -> Optional[LlmResponse]:
         """Retry a request the model rejected for size on a halved budget, a
@@ -1512,9 +1907,20 @@ class ContextHarnessPlugin(BasePlugin):
         the next turn); then answer with an explanation instead of raising.
         Other errors return None, so ADK re-raises them unchanged; a
         different error during a retry is raised (ADK's plugin manager wraps
-        it in a RuntimeError, with this error as the cause)."""
+        it in a RuntimeError, with this error as the cause). A continue on an
+        expired thread (404) is sent again once, whole, as a new thread."""
+        if _thread_type(llm_request) == "continue" and _is_thread_not_found(error):
+            return await self._recreate_thread(callback_context, llm_request, error)
         if not is_context_overflow_error(error):
             return None
+        if _thread_type(llm_request) is not None:
+            # The thread holds the earlier context, so cutting the delta cannot fit it: retry on
+            # the whole request, which elision can shrink, outside any thread. A thread made of
+            # the elided request would not match the next request's earlier parts, so the next
+            # request creates a new one.
+            self._restore_whole_request(callback_context, llm_request)
+            _clear_thread_options(llm_request)
+            callback_context.state[STATE_THREAD] = None
         from . import call_config  # one-way: call_config never imports harness
         settings = self._settings_for(callback_context)
         invocation = callback_context._invocation_context
