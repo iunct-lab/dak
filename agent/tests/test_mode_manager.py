@@ -1,3 +1,4 @@
+import logging
 import os
 import unittest
 from unittest.mock import MagicMock, patch
@@ -11,7 +12,9 @@ class TestModeManager(unittest.TestCase):
         # outcome of the default-resolution tests below.
         env_patch = patch.dict(os.environ, {}, clear=False)
         env_patch.start()
-        os.environ.pop("MODEL_CONTEXT_WINDOW", None)
+        # The probes only run when these are set; keep the suite off the network.
+        for name in ("MODEL_CONTEXT_WINDOW", "OPENAI_API_BASE", "OLLAMA_API_BASE"):
+            os.environ.pop(name, None)
         self.addCleanup(env_patch.stop)
 
         self.mode_manager = ModeManager(model_name=DEFAULT_MODEL_NAME)
@@ -105,6 +108,146 @@ class TestModeManager(unittest.TestCase):
         manager = ModeManager(model_name="openai/llamacpp")
         self.assertEqual(manager.max_context_tokens, 12345)
         mock_lookup.assert_called_once_with("openai/llamacpp")
+
+    @staticmethod
+    def _resp(payload):
+        resp = MagicMock()
+        resp.json.return_value = payload
+        return resp
+
+    @patch.dict(os.environ, {"OPENAI_API_BASE": "http://llama:8080/v1"})
+    @patch("dak_agent.mode_manager.httpx.get")
+    def test_probe_llamacpp_props_n_ctx(self, mock_get):
+        mock_get.return_value = self._resp({"n_ctx": 4096})
+        manager = ModeManager(model_name="openai/llamacpp")
+        self.assertEqual(manager.max_context_tokens, 4096)
+        self.assertEqual(mock_get.call_args.args[0], "http://llama:8080/props")
+
+    @patch.dict(os.environ, {"OPENAI_API_BASE": "http://llama:8080"})
+    @patch("dak_agent.mode_manager.httpx.get")
+    def test_probe_llamacpp_default_generation_settings(self, mock_get):
+        mock_get.return_value = self._resp({"default_generation_settings": {"n_ctx": 2048}})
+        self.assertEqual(ModeManager(model_name="openai/llamacpp").max_context_tokens, 2048)
+
+    @patch("dak_agent.mode_manager.httpx.post")
+    @patch("dak_agent.mode_manager.httpx.get")
+    def test_no_llamacpp_probe_without_openai_api_base(self, mock_get, mock_post):
+        ModeManager(model_name="openai/llamacpp")
+        mock_get.assert_not_called()
+        mock_post.assert_not_called()
+
+    @patch.dict(os.environ, {"OLLAMA_API_BASE": "http://ollama:11434"})
+    @patch("dak_agent.mode_manager.httpx.post")
+    def test_probe_ollama_show_context_length(self, mock_post):
+        mock_post.return_value = self._resp(
+            {"model_info": {"general.architecture": "llama", "llama.context_length": 8192}}
+        )
+        manager = ModeManager(model_name="ollama_chat/llama3.2:3b")
+        self.assertEqual(manager.max_context_tokens, 8192)
+        self.assertEqual(mock_post.call_args.args[0], "http://ollama:11434/api/show")
+        self.assertEqual(mock_post.call_args.kwargs["json"], {"name": "llama3.2:3b"})
+
+    @patch.dict(
+        os.environ,
+        {"OPENAI_API_BASE": "http://llama:8080/v1", "OLLAMA_API_BASE": "http://ollama:11434"},
+    )
+    @patch("dak_agent.mode_manager.httpx.post", side_effect=RuntimeError("down"))
+    @patch("dak_agent.mode_manager.httpx.get", side_effect=RuntimeError("down"))
+    def test_failed_probes_fall_back_to_litellm_map(self, mock_get, mock_post):
+        # ollama/llama3.1 is in litellm's map, so a failed Ollama probe lands there.
+        manager = ModeManager(model_name="ollama/llama3.1")
+        self.assertEqual(
+            manager.max_context_tokens, ModeManager.known_context_window("ollama/llama3.1")
+        )
+        mock_post.assert_called_once()
+        self.assertEqual(
+            ModeManager(model_name="openai/llamacpp").max_context_tokens,
+            ModeManager.MODEL_MAX_TOKENS["default"],
+        )
+        mock_get.assert_called_once()
+
+    @patch.dict(
+        os.environ,
+        {"OPENAI_API_BASE": "https://api.openai.com/v1", "OLLAMA_API_BASE": "http://ollama:11434"},
+    )
+    @patch("dak_agent.mode_manager.httpx.post")
+    @patch("dak_agent.mode_manager.httpx.get")
+    def test_probes_only_for_matching_providers(self, mock_get, mock_post):
+        """The default compose sets OLLAMA_API_BASE and the cloud overlay sets
+        OPENAI_API_BASE; neither may make a Gemini or a mapped OpenAI model probe."""
+        ModeManager(model_name=DEFAULT_MODEL_NAME)
+        ModeManager(model_name="openai/gpt-4o")
+        mock_get.assert_not_called()
+        mock_post.assert_not_called()
+
+    @patch.dict(os.environ, {"OLLAMA_API_BASE": "http://ollama:11434"})
+    @patch("dak_agent.mode_manager.httpx.post")
+    def test_probe_ollama_prefers_modelfile_num_ctx(self, mock_post):
+        mock_post.return_value = self._resp(
+            {
+                "parameters": "stop \"<|eot_id|>\"\nnum_ctx                        16384",
+                "model_info": {"llama.context_length": 131072},
+            }
+        )
+        self.assertEqual(
+            ModeManager(model_name="ollama_chat/llama3.1:8b").max_context_tokens, 16384
+        )
+
+    @patch.dict(
+        os.environ,
+        {"OPENAI_API_BASE": "http://llama:8080/v1", "OLLAMA_API_BASE": "http://ollama:11434"},
+    )
+    @patch("dak_agent.mode_manager.httpx.post")
+    @patch("dak_agent.mode_manager.httpx.get")
+    def test_invalid_probe_values_are_ignored(self, mock_get, mock_post):
+        mock_get.return_value = self._resp({"n_ctx": 0})
+        mock_post.return_value = self._resp({"model_info": {"llama.context_length": "x"}})
+        manager = ModeManager(model_name="openai/llamacpp")
+        self.assertEqual(manager.max_context_tokens, ModeManager.MODEL_MAX_TOKENS["default"])
+        manager = ModeManager(model_name="ollama_chat/unknown-model")
+        self.assertEqual(manager.max_context_tokens, ModeManager.MODEL_MAX_TOKENS["default"])
+
+    @patch.dict(
+        os.environ,
+        {
+            "MODEL_CONTEXT_WINDOW": "8192",
+            "OPENAI_API_BASE": "http://llama:8080/v1",
+            "OLLAMA_API_BASE": "http://ollama:11434",
+        },
+    )
+    @patch("dak_agent.mode_manager.httpx.post")
+    @patch("dak_agent.mode_manager.httpx.get")
+    def test_explicit_context_window_skips_probes(self, mock_get, mock_post):
+        self.assertEqual(ModeManager(model_name="openai/llamacpp").max_context_tokens, 8192)
+        mock_get.assert_not_called()
+        mock_post.assert_not_called()
+
+    def test_context_window_source_is_logged(self):
+        with self.assertLogs("dak_agent.mode_manager", level=logging.INFO) as cm:
+            with patch.dict(os.environ, {"MODEL_CONTEXT_WINDOW": "8192"}):
+                ModeManager.resolve_context_window("openai/llamacpp")
+            ModeManager.resolve_context_window("openai/llamacpp")
+            ModeManager.resolve_context_window(DEFAULT_MODEL_NAME)
+            with patch.dict(os.environ, {"OPENAI_API_BASE": "http://l:1/v1"}), patch(
+                "dak_agent.mode_manager.httpx.get", return_value=self._resp({"n_ctx": 4096})
+            ):
+                ModeManager.resolve_context_window("openai/llamacpp")
+            with patch.dict(os.environ, {"OLLAMA_API_BASE": "http://o:1"}), patch(
+                "dak_agent.mode_manager.httpx.post",
+                return_value=self._resp({"model_info": {"llama.context_length": 8192}}),
+            ):
+                ModeManager.resolve_context_window("ollama_chat/x")
+        lines = [m for m in cm.output if "Context window resolved" in m]
+        expected = [
+            "8192 tokens (source=explicit)",
+            "128000 tokens (source=default)",
+            "(source=litellm_map)",
+            "4096 tokens (source=llamacpp_probe)",
+            "8192 tokens (source=ollama_probe)",
+        ]
+        self.assertEqual(len(lines), len(expected))
+        for line, tail in zip(lines, expected):
+            self.assertTrue(line.endswith(tail), (line, tail))
 
     def test_model_without_map_entry_tokens_uses_default(self):
         """litellm entries with max_input_tokens=None fall back to the default."""

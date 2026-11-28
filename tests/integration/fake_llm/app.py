@@ -25,6 +25,13 @@ back a signed thinking block. "Previous" is per model and per has-tools: a call
 without tools (a mode switch's meta call, a compaction summary) is a different
 conversation from the agent's own. A rejected request still becomes the
 previous one.
+
+Message threads: a request with "thread": {"type": "create"} is remembered
+under the response id. "continue" with previous_message_id sends only the new
+messages (no system / tools, else 400); the conversation is rebuilt from the
+saved one for the thinking rule (the script is still picked by model only). An unknown id is a 404
+not_found_error. The log keeps the request as received, plus "thread" and the
+anthropic-beta header as "beta". POST /threads/expire forgets all threads.
 """
 import json
 import time
@@ -32,7 +39,7 @@ import uuid
 from collections import defaultdict, deque
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
@@ -49,6 +56,9 @@ _requests_log: Dict[str, List[dict]] = defaultdict(list)
 # compaction summarizer) are a different conversation from the agent's own.
 _last_anthropic_request: Dict[tuple, dict] = {}
 _signature_counter = 0
+# Message threads (beta): response id -> the whole conversation so far
+# ({"model", "system", "tools", "messages"}, the response's content included).
+_threads: Dict[str, dict] = {}
 
 
 class Script(BaseModel):
@@ -76,9 +86,18 @@ def set_script(model: str, script: Script):
 def clear_script(model: str):
     _scripts[_normalize_model(model)].clear()
     _requests_log[_normalize_model(model)].clear()
+    for thread_id in [k for k, v in _threads.items() if v["model"] == _normalize_model(model)]:
+        del _threads[thread_id]
     for has_tools in (True, False):
         _last_anthropic_request.pop((_normalize_model(model), has_tools), None)
     return {"queued": 0}
+
+
+@app.post("/threads/expire")
+def expire_threads():
+    """Forget every thread, as the 5-minute expiry would (no clock is kept)."""
+    _threads.clear()
+    return {"expired": True}
 
 
 @app.get("/requests/{model}")
@@ -157,25 +176,51 @@ def _thinking_resend_error(model: str, body: dict) -> Optional[str]:
     return None
 
 
+def _anthropic_error(status: int, error_type: str, message: str) -> JSONResponse:
+    return JSONResponse({"type": "error", "error": {"type": error_type, "message": message}}, status_code=status)
+
+
 @app.post("/v1/messages")
-async def anthropic_messages(body: dict):
+async def anthropic_messages(body: dict, request: Request):
     model = _normalize_model(body.get("model", "unknown"))
     system, tools, messages = body.get("system"), body.get("tools", []), body.get("messages", [])
-    _requests_log[model].append({"system": system, "tools": tools, "messages": messages})
+    thread = body.get("thread")
+    # Logged as received: a continue's messages are only the new ones and has
+    # no system / tools. The rebuilt conversation is kept in _threads.
+    _requests_log[model].append({
+        "system": system, "tools": tools, "messages": messages,
+        "thread": thread, "beta": request.headers.get("anthropic-beta"),
+    })
+
+    if isinstance(thread, dict) and thread.get("type") == "continue":
+        previous_id = thread.get("previous_message_id")
+        previous = _threads.get(previous_id) if isinstance(previous_id, str) else None
+        if previous is None:
+            return _anthropic_error(
+                404, "not_found_error", f"previous_message_id {thread.get('previous_message_id')!r} not found or expired")
+        if "system" in body or "tools" in body:
+            return _anthropic_error(
+                400, "invalid_request_error", "system and tools must not be sent when thread.type is continue")
+        system, tools = previous["system"], previous["tools"]
+        messages = previous["messages"] + messages
+        body = {**body, "system": system, "tools": tools, "messages": messages}
 
     error = _thinking_resend_error(model, body)
     _last_anthropic_request[(model, bool(tools))] = {"system": system, "tools": tools, "messages": messages}
     if error:
-        return JSONResponse(
-            {"type": "error", "error": {"type": "invalid_request_error", "message": error}},
-            status_code=400,
-        )
+        return _anthropic_error(400, "invalid_request_error", error)
 
     queue = _scripts[model]
     item = queue.popleft() if queue else {"text": DEFAULT_TEXT}
     content, stop_reason = _build_anthropic_message(item)
+    message_id = f"msg_{uuid.uuid4().hex[:12]}"
+    if isinstance(thread, dict) and thread.get("type") in ("create", "continue"):
+        _threads[message_id] = {
+            "model": model, "system": system, "tools": tools,
+            "messages": messages + [{"role": "assistant", "content": content}],
+        }
     return JSONResponse({
-        "id": f"msg_{uuid.uuid4().hex[:12]}",
+        "id": message_id,
         "type": "message",
         "role": "assistant",
         "model": model,

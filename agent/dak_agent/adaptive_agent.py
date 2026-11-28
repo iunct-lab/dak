@@ -21,7 +21,7 @@ import inspect
 from . import builtin_tools, call_config, plan_mode, remote_tools, skill_tools
 from .config import DEFAULT_SKILLS_DIR, get_litellm_model_name, load_agent_config
 from .errors import PaymentRequiredError
-from .harness import HarnessSettings, _result_text
+from .harness import HarnessSettings, _result_text, lite_llm_for
 from .handlers.payment_handler import PaymentHandler
 from .mode_manager import ModeManager
 from .payment_intent import sol_to_lamports, verify_payment_intent
@@ -634,7 +634,7 @@ class AdaptiveAgent(LlmAgent):
         `_cached_mcp_toolset`: do not rebuild it on every turn)."""
         llm = self._llm_model_cache.get(model_name)
         if llm is None:
-            llm = LiteLlm(model=get_litellm_model_name(model_name))
+            llm = lite_llm_for(get_litellm_model_name(model_name))  # the thread client when set (harness.py)
             self._llm_model_cache[model_name] = llm
         return llm
 
@@ -888,24 +888,33 @@ class AdaptiveAgent(LlmAgent):
     async def _retry_on_inspection_failure(
         self, llm_response: LlmResponse, callback_context: CallbackContext, call_settings: Dict[str, Any]
     ) -> Optional[LlmResponse]:
-        """Check a final text reply against this call's `dak:output_schema` and
-        `dak:inspection`; regenerate a failing one with the errors attached,
-        up to the turn's `max_llm_calls` attempts in all (else
-        DEFAULT_INSPECTION_RETRIES). Returns None (nothing to check, or the
-        first reply passed), the regenerated reply that passed, or a reply
-        carrying the structured failure."""
+        """Check a final reply (text, or the `set_model_response` call ADK asks
+        for when tools come with an output schema) against this call's
+        `dak:output_schema` and `dak:inspection`; regenerate a failing one
+        with the errors attached, up to the turn's `max_llm_calls` attempts in
+        all (else DEFAULT_INSPECTION_RETRIES). Returns None (nothing to check,
+        or the first reply passed), the regenerated reply that passed, or a
+        reply carrying the structured failure."""
         schema = call_settings.get(call_config.STATE_CALL_OUTPUT_SCHEMA)
         inspection = call_settings.get(call_config.STATE_CALL_INSPECTION)
         content = llm_response.content
         if (schema is None and inspection is None) or llm_response.partial or not content or not content.parts:
             return None
-        if any(getattr(part, "function_call", None) for part in content.parts):
+        calls = [part.function_call for part in content.parts if getattr(part, "function_call", None)]
+        # With tools, ADK ends a structured-output turn with a `set_model_response`
+        # call. For the dict schema DAK passes, ADK declares one parameter,
+        # `response`, holding the reply. Any other tool call is not a final reply.
+        set_call = calls[0] if len(calls) == 1 and calls[0].name == "set_model_response" else None
+        if calls and set_call is None:
             return None
         max_attempts = call_config.resolve_call_limits(call_settings).max_llm_calls or call_config.DEFAULT_INSPECTION_RETRIES
         response, attempt = llm_response, 1
         while True:
             parts = (response.content.parts if response.content else None) or []
-            text = "".join(part.text for part in parts if part.text and not part.thought)
+            if set_call is not None and response is llm_response:
+                text = json.dumps((set_call.args or {}).get("response"), ensure_ascii=False)
+            else:
+                text = "".join(part.text for part in parts if part.text and not part.thought)
             try:
                 # `{}` accepts any JSON value: without a schema, only parse.
                 parsed, issues = call_config.validate_call_output(schema if schema is not None else {}, text)

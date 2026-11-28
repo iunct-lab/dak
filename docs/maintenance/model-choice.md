@@ -24,27 +24,27 @@
 
 ## 月額の見積もり
 
-回数（2026-09 の実績から。定期の workflow は #822 でやめたので、手元で回すときの目安）:
+回数（定期の workflow のスケジュールで数えた目安。定期の workflow は #822 でやめたので、手元で回すときは回す回数で読み替える）:
 
 | ワークフロー | 回数 / 月 | 1 回あたりの LLM 呼び出し | 呼び出し / 月 | 1 呼び出しの入力の目安 | 入力 / 月 |
 |---|---|---|---|---|---|
 | `tech-watch`（毎月 1 日・15 日） | 2 | 2（クエリ生成 1 + 評価 1、`watch.py`） | 4 | 生成 2.5k、評価 18k（憲章 + 検索 25 件 × 約 600 字） | 41k |
 | `feature-sync`（毎週月曜） | 4.3 | 依存ごとに 1（`feature.py`。`collect-deps --max-items 10` で週 10 件まで。月の件数が上限を超えるので上限に当たる） | 43 | 10.8k（憲章 + changelog 8,000 字まで） | 464k |
 | `charter-review`（四半期） | 1/3 | 1（`charter.py`。検索 5 クエリ × 3 件） | 0.33 | 11.8k | 4k |
-| `dependency-triage`（Dependabot の PR ごと） | 18 回の実行（PR の更新でも走る） | パッケージごとに 1（`risk.py`） | 60（月間の対象パッケージ数 × 実行回数 ÷ PR 数の概算） | 8.5k（changelog 8,000 字まで） | 512k |
+| `dependency-triage`（Dependabot の PR ごと） | PR の数しだい（PR の更新でも走る） | パッケージごとに 1（`risk.py`） | — | 8.5k（changelog 8,000 字まで） | 8.5k × 呼び出し数 |
 
 - トークン数は 1 字 ≈ 1 トークンで数えた（日本語の多い憲章に合わせた多めの見積もり）。出力は 1 呼び出し 0.3k〜1.5k。
-- 合計: triage を除くと入力 約 0.51M（41k + 464k + 4k）/ 出力 約 0.03M、triage を含むと入力 約 1.02M / 出力 約 0.05M（feature-sync と triage が大半）。
+- 合計: 入力 約 0.51M（41k + 464k + 4k）/ 出力 約 0.03M（feature-sync が大半）。triage は呼び出し 1 回あたり入力 8.5k と出力 0.3k〜1.5k を足す。
 
-| モデル | triage を除く | triage を含む |
-|---|---|---|
-| `gemini-3.5-flash` | $1.03 | $2.02 |
-| `gemini-3.5-flash-lite` | $0.23 | $0.44 |
-| `gemini-3.8-flash`（2026-12-31 まで / 2027-01-01 から） | $0.49 / $0.99 | $0.97 / $1.94 |
-| `gpt-6-luna` | $0.07 | $0.13 |
-| `gpt-5.6-luna` | $0.14 | $0.27 |
-| `gpt-5-nano` | $0.04 | $0.07 |
-| Ollama `llama3.1:8b` | $0（ホストの費用は別） | $0 |
+| モデル | triage を除く |
+|---|---|
+| `gemini-3.5-flash` | $1.03 |
+| `gemini-3.5-flash-lite` | $0.23 |
+| `gemini-3.8-flash`（2026-12-31 まで / 2027-01-01 から） | $0.49 / $0.99 |
+| `gpt-6-luna` | $0.07 |
+| `gpt-5.6-luna` | $0.14 |
+| `gpt-5-nano` | $0.04 |
+| Ollama `llama3.1:8b` | $0（ホストの費用は別） |
 
 Gemini の無料枠に収まれば $0 だが、回数制限が未確認なので収まるかは分からない（feature-sync と triage は 1 回の実行で最大 10 回ほど続けて呼ぶ）。
 
@@ -52,7 +52,7 @@ Gemini の無料枠に収まれば $0 だが、回数制限が未確認なので
 
 鍵の値はファイルにもコマンドの履歴にも残さない（`gh secret set` は値を標準入力から読む）。手元のシェルの環境変数を使うので、1〜4 は同じシェルで続けて行う。
 
-1. 今の値を控える: `gh variable get MAINT_LLM_BASE_URL`、`gh variable get MAINT_LLM_MODEL`（2026-10-01 時点は Gemini の OpenAI 互換の URL と `gemini-3.5-flash`）、`gh variable get MAINT_ASSESSOR`（無ければ「無し」と控える。2026-10-01 時点は無し）。secret は読み出せないので、元の鍵がどこにあるかを控える。
+1. 今の値を控える: `gh variable get MAINT_LLM_BASE_URL`、`gh variable get MAINT_LLM_MODEL`、`gh variable get MAINT_ASSESSOR`（無ければ「無し」と控える）。secret は読み出せないので、元の鍵がどこにあるかを控える。
 2. 変える前に、手元で同じ URL・モデル・鍵で 1 回だけ呼んで確かめる（数トークン分の費用がかかる。Issue は作らない）。鍵は画面に出さずに読み、ファイルに書かない:
    ```bash
    export MAINT_LLM_BASE_URL="https://api.openai.com/v1"   # Gemini なら https://generativelanguage.googleapis.com/v1beta/openai
@@ -69,8 +69,8 @@ Gemini の無料枠に収まれば $0 だが、回数制限が未確認なので
    printf '%s' "$MAINT_LLM_API_KEY" | gh secret set MAINT_LLM_API_KEY
    ```
 4. `dependency-triage` でも LLM に判定させるなら、Dependabot 側の secret にも同じ鍵を入れる: `printf '%s' "$MAINT_LLM_API_KEY" | gh secret set MAINT_LLM_API_KEY --app dependabot`。
-   - Dependabot の PR で動く `dependency-triage` には、Actions の secret は渡らず、Dependabot の secret が渡る。リポジトリの変数（`vars.*`）は渡る（2026-09-28 の Dependabot の実行のログで `MAINT_LLM_BASE_URL` / `MAINT_LLM_MODEL` に値があった）。変数は Actions と共通なので、Dependabot 側に別に置くものは無い。
-   - `dependency-triage.yml` は `vars.MAINT_ASSESSOR` が無ければ、`MAINT_LLM_BASE_URL` と `MAINT_LLM_MODEL` があるだけで LLM で判定する。Dependabot の secret が無いと鍵なしで呼び、失敗してパッケージごとにヒューリスティックに落ちる（同じ実行で 503 とタイムアウトが出ていた）。LLM に判定させないなら `gh variable set MAINT_ASSESSOR --body heuristic` で無駄な呼び出しを止める。
+   - Dependabot の PR で動く `dependency-triage` には、Actions の secret は渡らず、Dependabot の secret が渡る。リポジトリの変数（`vars.*`）は渡る。変数は Actions と共通なので、Dependabot 側に別に置くものは無い。
+   - `dependency-triage.yml` は `vars.MAINT_ASSESSOR` が無ければ、`MAINT_LLM_BASE_URL` と `MAINT_LLM_MODEL` があるだけで LLM で判定する。Dependabot の secret が無いと鍵なしで呼び、失敗してパッケージごとにヒューリスティックに落ちる。LLM に判定させないなら `gh variable set MAINT_ASSESSOR --body heuristic` で無駄な呼び出しを止める。
    - 逆に LLM に判定させるなら、`MAINT_ASSESSOR` が `heuristic` になっていないこと（無いか `llm`）を確かめる。`heuristic` のままだと、Dependabot 側に鍵を入れてもヒューリスティックで判定する。
 5. Ollama にするなら、Actions の runner から届くホストの `http://<host>:11434/v1` と `llama3.1:8b`、`MAINT_LLM_API_KEY` は任意の値。
 
@@ -80,20 +80,13 @@ Gemini の無料枠に収まれば $0 だが、回数制限が未確認なので
 
 ## 結果
 
-2026-10-10 の決定（PBI #620）: Anthropic 直接 API の Haiku 5.5
+決定（PBI #620）: Anthropic 直接 API の Haiku 5.5
 （`MAINT_LLM_MODEL=anthropic/claude-haiku-5-5`）へ移す。
 [運用手順](../getting-started/anthropic.md)。
 
-以前の結果:
-
-保守の定期実行のモデルは、Amazon Bedrock の Claude Haiku 4.5（`MAINT_LLM_MODEL=bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0`、US の inference profile、IAM（GitHub の OIDC）で呼ぶ）。2026-10-09 に切り替えた。
-経緯（PBI #348 の決定ログ）:
-- 最初は Bedrock の GPT-6 luna（`bedrock/global.openai.gpt-6-luna`）に決めていたが、そのアカウントでは呼べなかった
-- Claude Haiku 5.5 も同じ理由で呼べず、呼べる Haiku 4.5 にした。2026-10-10 に直接 API へ移すことを決めた
-
-切り替えの準備は `docs/maintenance/README.md` の「Amazon Bedrock（IAM。API キー不要）」。IAM ロールの権限は、この inference profile と、それを通したときだけの基のモデル（`anthropic.claude-haiku-4-5-20251001-v1:0`）への `bedrock:InvokeModel`。
-切り替えたあと、tech-watch の手動実行（2026-10 の実行）が通り、提案 2 件が起票された。
+以前は Amazon Bedrock の Claude Haiku 4.5（`MAINT_LLM_MODEL=bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0`、US の inference profile、IAM（GitHub の OIDC）で呼ぶ）を使っていた。
+Bedrock で呼ぶときの準備は `docs/maintenance/README.md` の「Amazon Bedrock（IAM。API キー不要）」。IAM ロールの権限は、この inference profile と、それを通したときだけの基のモデル（`anthropic.claude-haiku-4-5-20251001-v1:0`）への `bedrock:InvokeModel`。
 Bedrock 上の価格は未確認（上の表に Claude のモデルは無い）。
 
-上の候補を `dak-maint compare-models` で同じ入力で比べる実行はしていない。モデルが決まっているので不要と判断した（2026-10-07）。
+上の候補を `dak-maint compare-models` で同じ入力で比べてはいない（モデルが決まっているので比べる必要が無かった）。
 `compare-models` は、また別のモデルを検討するときに使える。

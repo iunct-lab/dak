@@ -6,7 +6,7 @@ DAK 自体は Apache-2.0（`LICENSE`）。この文書は、5 つのコンポー
 - 対象外: コンテナイメージの OS パッケージ、`tests/integration/` の依存、各コンポーネントの dev の依存、`bff` が同梱する htmx（BSD-2-Clause。出典と全文は `NOTICE` と `bff/static/htmx.LICENSE`）
 - ライセンスの法的な解釈（弱いコピーレフトを認めるかなど）は利用者が決める。仕組みは決めた方針を機械的に当てはめるだけ
 
-> **状態（2026-10-07）**: 方針は利用者が決めた（下の「決定」。PBI #344 の決定ログに回答の原文）。
+> **状態**: 方針は決まっている（下の「決定」。PBI #344）。
 > `maintenance/license-policy.toml`（#346）はこの決定を写したもの。
 
 ## 取り方
@@ -165,7 +165,7 @@ LGPL の部分（psycopg2 本体、`libkeyutils`、`libcrypt`）が論点にな�
 
 ## 方針
 
-### 案（2026-10-01 に利用者に尋ねたもの）
+### 案
 
 許容の一覧（`allow`）:
 
@@ -182,7 +182,7 @@ LGPL の部分（psycopg2 本体、`libkeyutils`、`libcrypt`）が論点にな�
 
 ### 決定
 
-2026-10-07、利用者の回答（PBI #344 の決定ログ）:
+決めたこと（PBI #344）:
 
 - **許容の一覧は案のとおり**: 許容的なもの（`MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `PSF-2.0`, `Python-2.0`, `CNRI-Python`, `Unlicense`, `0BSD`）と `MPL-2.0`。LGPL は一覧に入れない
 - **個別に認めるのは `psycopg2-binary`（agent、`LGPL-3.0-or-later`）と `jsonalias`（agent、`MIT`）だけ**。表記だけでは決められない残りの 9 件は、確かめた SPDX の記録（許容の一覧の中のライセンスに読み替えるだけで、例外ではない）

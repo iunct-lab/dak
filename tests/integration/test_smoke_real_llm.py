@@ -10,11 +10,24 @@ docker-compose.local-llm.yml overlay (see scripts/smoke_local_llm.sh).
 """
 import json
 import os
+import posixpath
 
 import httpx
 import pytest
 
 from conftest import AGENT_RUN_TIMEOUT, AGENT_URL, APP_NAME, event_texts, function_calls, function_responses
+from tool_args import ArgRule, judge_from_env, tool_args_match
+
+# Semantic argument matching is off unless DAK_SMOKE_ARGS_JUDGE_MODEL is set
+ARGS_JUDGE, ARGS_JUDGE_MODEL = judge_from_env()
+
+
+
+def project_relative(path: str) -> str:
+    """read_file's path as the MCP server reads it (relative to /projects): './README.md' and
+    '/projects/README.md' are the same file as 'README.md'."""
+    return posixpath.relpath(path, "/projects") if path.startswith("/") else posixpath.normpath(path)
+
 
 pytestmark = pytest.mark.skipif(
     os.getenv("DAK_SMOKE_REAL_LLM") != "1",
@@ -31,8 +44,9 @@ def test_basic_chat_responds(agent):
     assert not any("[ENFORCER_BLOCKED]" in t for t in texts)
 
 
-def test_skill_discovery_and_use(agent):
+def test_skill_discovery_and_use(agent, record_testsuite_property):
     """The model should be able to discover skills and use an MCP tool."""
+    record_testsuite_property("args_judge_model", ARGS_JUDGE_MODEL)
     session_id = agent.create_session()
 
     events = agent.run(
@@ -56,6 +70,11 @@ def test_skill_discovery_and_use(agent):
         calls = [c["name"] for c in function_calls(events)]
 
     assert "read_file" in calls, f"calls={calls}, texts={event_texts(events)}"
+    read_args = [c.get("args") or {} for c in function_calls(events) if c["name"] == "read_file"][-1]
+    if isinstance(read_args.get("path"), str):
+        read_args = {**read_args, "path": project_relative(read_args["path"])}
+    arg_problems = tool_args_match({"path": "README.md"}, read_args, {"path": ArgRule("semantic")}, ARGS_JUDGE)
+    assert not arg_problems, f"read_file args={read_args}: {arg_problems}"
     read_resp = [r for r in function_responses(events) if r.get("name") == "read_file"]
     assert read_resp and "Decentralized Agent Kit" in str(read_resp[-1].get("response", {}))
 

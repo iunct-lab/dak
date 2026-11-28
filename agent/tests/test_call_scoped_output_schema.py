@@ -262,6 +262,62 @@ class TestReplyEligibility:
         call = types.Part(function_call=types.FunctionCall(name="t", args={}))
         assert self._check(self._response(types.Part(text="let me look"), call)) is None
 
+    @staticmethod
+    def _set_model_response(reply):
+        # ADK's shape for the dict schema DAK passes: the reply under `response`.
+        return types.Part(function_call=types.FunctionCall(name="set_model_response", args={"response": reply}))
+
+    def test_set_model_response_declares_the_reply_under_response(self):
+        from google.adk.tools.set_model_response_tool import SetModelResponseTool
+
+        declaration = SetModelResponseTool(SCHEMA)._get_declaration()
+        schema = declaration.parameters_json_schema or declaration.parameters.model_dump(exclude_none=True)
+        assert list(schema["properties"]) == ["response"]
+
+    def _check_regenerating(self, response, replies, schema=SCHEMA, inspection=None):
+        import asyncio
+
+        from dak_agent.adaptive_agent import AdaptiveAgent
+
+        agent = AdaptiveAgent(model="test-model", name="dak_agent", instruction="x", tools=[])
+        regenerate = AsyncMock(side_effect=[self._response(types.Part(text=t)) for t in replies])
+        settings = {"dak:output_schema": schema, "dak:inspection": inspection}
+        with patch.object(agent, "_regenerate_reply", regenerate):
+            result = asyncio.run(agent._retry_on_inspection_failure(response, MagicMock(), settings))
+        return result, regenerate
+
+    def test_valid_set_model_response_passes(self):
+        result, regenerate = self._check_regenerating(
+            self._response(self._set_model_response({"date": "2026-09-22"})), [])
+        assert result is None and regenerate.await_count == 0
+
+    def test_invalid_set_model_response_is_regenerated(self):
+        result, regenerate = self._check_regenerating(
+            self._response(self._set_model_response({"note": "x"})), ['{"date": "2026-09-22"}'])
+        assert result.content.parts[0].text == '{"date": "2026-09-22"}'
+        # The regeneration is shown the reply inside `response` as the failed reply.
+        assert regenerate.await_args.args[2] == '{"note": "x"}'
+
+    @pytest.mark.parametrize("inspection,error", [(None, "output_schema_validation_failed"),
+                                                  ({"http": {"url": "http://caller/v"}}, "inspection_failed")])
+    def test_always_invalid_set_model_response_fails_at_the_limit(self, inspection, error):
+        from dak_agent import call_config
+
+        bad = ['{"note": "y"}'] * 2
+        with patch("dak_agent.call_config.run_inspection", AsyncMock(return_value=[{"path": "", "message": "no"}])):
+            result, regenerate = self._check_regenerating(
+                self._response(self._set_model_response({"note": "x"})), bad,
+                schema=SCHEMA if inspection is None else {}, inspection=inspection)
+        failure = json.loads(result.content.parts[0].text)
+        assert failure["error"] == error
+        assert failure["attempts"] == call_config.DEFAULT_INSPECTION_RETRIES == regenerate.await_count + 1
+
+    def test_other_tool_call_is_not_inspected_even_beside_set_model_response(self):
+        other = types.Part(function_call=types.FunctionCall(name="t", args={"note": "x"}))
+        for parts in ([other], [other, self._set_model_response({"note": "x"})]):
+            result, regenerate = self._check_regenerating(self._response(*parts), [])
+            assert result is None and regenerate.await_count == 0
+
     def test_partial_stream_chunk_is_not_validated(self):
         assert self._check(self._response(types.Part(text='{"da'), partial=True)) is None
 

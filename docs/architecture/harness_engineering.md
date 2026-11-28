@@ -6,8 +6,7 @@ Claude Code や LangChain Deep Agents との差分、ADK 標準機能との対�
 
 ## 1. 発端: 1 リクエストでコンテキスト超過
 
-「既存のバックログと実装を確認し、品質改善・ハーネスエンジニアリングを整理して」
-という依頼を llama.cpp（Qwen 27B, `n_ctx=32768`）構成の DAK に送ると、1 回の
+リポジトリのバックログと実装を読んで整理させる依頼を llama.cpp（Qwen 27B, `n_ctx=32768`）構成の DAK に送ると、1 回の
 invocation の中で約 20 回のモデル呼び出し（ツールでファイルを読み進める）が
 続いたあと、次のエラーで停止した。
 
@@ -127,12 +126,14 @@ request (41039 tokens) exceeds the available context size (32768 tokens)
      広げる（`_tail_keep_count`、#103）ので、ターンを途中で切らない。ただし広げた tail がリクエストの
      予算（固定部分を除く）を超えるとき（1 ターンの長いツールループ）は広げず、予算の切れ目で切る
      （ガードがそのターンの古い側を縮められるように）。
+   - 上の 3 パス（thought・ツール応答・長い text）でもなお予算を超えるとき（古いツール応答が既に `[elided …]` でも呼び出しの数だけ積み上がる長いツールループ）は、4 つ目のパスで古い順に function_call の発話とその応答の発話を**組で**取り除き（呼び出しと応答の対応を崩さない）、件数を `[N earlier tool calls omitted]` の text パートにして最初の user 発話に足す（別の発話にしないので user/model の交互の並びは崩れない）。最初の依頼・圧縮の要約・直近 `keep_last` は畳まない（`_fold_tool_pairs`）。
    - 署名付きの thought（Anthropic/Gemini）は不透明な状態なので、省略では落とさず残す。ただし
      Anthropic のモデルで前の部分（system・tools・前のターン）が前回のリクエストから変わったリクエストでは、
      署名付きの thought を落とす（Claude 5.5 の thinking block の規則、#765。下の「Claude 5.5 の
      thinking block の規則」節）。Gemini は変わっても残す。
    - 見積もりは **CJK を 1 文字 = 1 トークン**で数える。単純な `len // 4` では日本語で
      3〜4 倍の過小評価になる。
+   - 固定部分（system 指示 + tools）の tools は、実際に送る OpenAI 形式（`{"type":"function","function":{name,description,parameters}}`）で宣言ごとに数える（`_declaration_request_tokens`）。genai の `model_dump_json` は型名や鍵の形が違い、数えるとずれる（組めない宣言だけ従来の `model_dump_json` に落とす）。OpenAI 形式には結果のスキーマの欄が無く、LiteLLM はそれを description に書き足して送る（1024 文字まで）ので、その分も数える。単体テストは ADK の変換関数の出力と見積りを比べ、版を上げて送る形が変わったら落ちる。
 4. **超過からの回復**（`ContextHarnessPlugin.on_model_error_callback`、#88）
    - 見積もりの誤差や巨大な system instruction で、モデルがそれでも窓超過のエラー
      （`is_context_overflow_error` が判定する各社の文面）を返したときだけ働く。
@@ -158,10 +159,66 @@ request (41039 tokens) exceeds the available context size (32768 tokens)
   `switch_mode` 呼び出し時のみ行い、履歴は消さない。Meta-LLM プロンプトが存在しない
   `switch_mode(request_tool_list=True)` を指示していた不具合も直した。
 
+### ADK の圧縮の回数の指標（google-adk 2.13）
+
+google-adk 2.13 は、workflow（Runner の 1 ターン）ごとの圧縮の回数を数えるヒストグラム
+`adk.experimental.invoke_workflow.compactions` を足した。DAK の圧縮の数え方（state の
+`dak_compaction_count`）の代わりや補いに使えるかを、2.13.0 で確かめた。
+
+**結論: 補いになる。代わりにはならない。**
+
+- **有効にする条件**: `ADK_EXPERIMENTAL_TELEMETRY_FEATURES=compaction,workflow` と、OpenTelemetry の
+  MeterProvider（メトリクスの送り先）の両方。`compaction` と `workflow` の**両方**が要る
+  （`google/adk/telemetry/_metrics.py` の `record_invoke_workflow_compactions` が両方を門にしている）。
+  片方だけでは記録されない。全部を有効にする `ADK_EXPERIMENTAL_TELEMETRY=true` でも出る。
+  どちらも未設定（既定）では何も記録されない。
+- **何を数えるか**: 記録するのは `google/adk/apps/compaction.py` の `_summarize_events_with_trace` が、
+  要約のイベントを作れたときに呼ぶ `_instrumentation.count_compaction()` だけ。つまり、ADK の
+  `EventsCompactionConfig` が起こした圧縮（token-threshold と sliding window のどちらも）で、
+  DAK の `BudgetedEventSummarizer` が要約を作る場合もここを通る（`_compaction_event` はこの要約の
+  イベントの作り方なので、ADK の圧縮として数えられる）。値は Runner の 1 ターンごとに 1 点（要約を捨てた
+  分も含み、圧縮しなかったターンは 0）。`new_context` ツール（`build_reset_compaction`）が
+  `tool_context.actions.compaction` に直接入れるリセットの圧縮は、この関数を通らないので数えない。
+
+試した構成と数えた値（偽のモデル、`HarnessSettings(context_window=8192)`、
+閾値は窓の 60%、`make_compaction_config`、`InMemoryMetricReader`、`ADK_EXPERIMENTAL_TELEMETRY_FEATURES=compaction,workflow`）:
+
+| 構成 | 指標（ターンごとの値） | `dak_compaction_count` | セッションの圧縮イベント | 要約モデルの呼び出し |
+|---|---|---|---|---|
+| ハーネスのプラグイン + ADK の圧縮、1 ターン（ツールを 12 回） | 5 | 5 | 5 | 5 |
+| 同じ構成を 3 ターン | 3 点（合計 8） | 8 | 8 | 8 |
+| ADK の圧縮だけ（プラグインなし、ツール結果を小さくして 1 ターン） | 1 | 未設定（書く者がいない） | 1 | 1 |
+| プラグインだけ（圧縮の設定なし） | 0 | 0 | 0 | 0 |
+| プラグイン + `new_context` のリセットだけ（2 ターン） | 2 点（どちらも 0） | 1 | 1 | — |
+| 1 行目の構成で、環境変数なし・`compaction` だけ・`workflow` だけ | 点が出ない | 5（1 行目と同じ） | 5（1 行目と同じ） | — |
+
+- ADK の圧縮については、指標・`dak_compaction_count`・圧縮イベントの数が一致した。
+- リセットの圧縮では、指標は 0 のまま `dak_compaction_count` が 1 になる。DAK 側の数え方は
+  「セッションの圧縮イベントの全部」（ADK 由来もリセット由来も）なので、リセットも含めた回数が要る
+  警告（`DAK_COMPACTION_WARNING_COUNT`）の元には、指標は使えない。
+- 指標はメトリクスの送り先にしか出ない。セッションの state には入らないので、
+  `get_context_remaining` や `dak_recommend_new_session` の元にはなれない（そのためにはセッションの
+  イベントを数える今の方式が要る）。ADK の指標は実験的で、名前や形が変わりうると ADK が書いている。
+
+使い道: 運用側が OTLP のメトリクスで「ターンのうち圧縮が起きた割合」や、ターンあたりの圧縮の数を見たいとき
+（要約モデルの呼び出しの増減を、セッションの中身を見ずに追える）。DAK の判断（新しいセッションを勧める）には、
+今の `dak_compaction_count` を使い続ける。指標を DAK の画面や `get_context_remaining` に出す実装はしていない。
+
 ### 設定（環境変数）
 
-予算はすべてモデルのコンテキスト窓から算出する（`MODEL_CONTEXT_WINDOW`、無ければ
-LiteLLM のモデルマップ、それも無ければ 128K）。
+予算はすべてモデルのコンテキスト窓から算出する。窓は次の順で決め、起動時に
+`Context window resolved: N tokens (source=…)` をログに出す（`source` は `explicit` / `llamacpp_probe` /
+`ollama_probe` / `litellm_map` / `default`）。
+
+1. `MODEL_CONTEXT_WINDOW`（`explicit`。あればプローブしない）
+2. モデルが `openai/` で LiteLLM のモデルマップに無く、`OPENAI_API_BASE` が設定されていれば、llama.cpp の `GET /props`（`n_ctx`。末尾の `/v1` は除く）
+3. モデルが `ollama/` か `ollama_chat/` で、`OLLAMA_API_BASE` が設定されていれば、Ollama の `POST /api/show`（Modelfile の `num_ctx`、無ければ `model_info` の `*context_length`）
+4. LiteLLM のモデルマップ、それも無ければ 128K
+
+ほかのモデル（Gemini や、マップにある OpenAI のモデル）はプローブしない。URL の変数が別の用途で設定されていても、余分な通信はしない。
+プローブのタイムアウトは 1.5 秒で、失敗したら黙って次へ進む。
+Ollama の `*context_length` はモデルが学習した最大の長さで、Ollama が実際に使う窓（サーバーの既定やリクエストの `num_ctx`）はもっと小さいことがある。
+そのときは Modelfile に `num_ctx` を書くか、`MODEL_CONTEXT_WINDOW` を設定する。
 
 | 変数 | 既定 | 意味 |
 |---|---|---|
@@ -353,7 +410,7 @@ Anthropic API では確かめていない。課金を伴うため）:
 （`anthropic/` か名前に claude）のとき、今回のリクエストの形（`request_shape`: system・tools の digest、ターン数、
 全ターンの digest 1 つ）をセッションの state `dak_harness_last_request_shape` の前回と比べ（`prefix_changed`）、前の
 部分が変わっていれば署名付きの thought を落とす（`drop_signed_thoughts`）。そのあと、送った形を
-state に書く（落とした後の形なので、変更のあとの呼び出しでも毎回落とす）。サイズ超過の再試行
+state に書く（落とした後の形なので、変更のあとの呼び出しでも毎回落とす。message threads（`DAK_ANTHROPIC_MESSAGE_THREADS`）で continue にするときも、書くのは差分に切る前の全文の形で、送った本文より大きい）。サイズ超過の再試行
 （`on_model_error_callback`）で省略したときも落とす。変わっていなければ残す。digest は key の順番を整えない（プロバイダが見る順番のまま）。
 モード切替・圧縮・省略・刈り込みのどれで変わっても同じ経路で扱う。前の部分を変えないように
 モード切替・圧縮を作り替えることはしていない（モード切替を残すかは #92）。
@@ -380,7 +437,7 @@ system・tools・前のターンのどれかが変わったのに署名付きの
 | P1 | **内容検索ツール（grep）と行番号付き読み込み** | 今の `search_files` はファイル名しか検索できず、中身を探すにはファイル全体を読むしかない。`grep(pattern, path, glob)` と `edit_file`（文字列置換）を足すか、ADK `EnvironmentToolset` への移行を検討 | #86, #16, #20 |
 | ~~P1~~ | ~~**TODO ツール（セッション state に保存）**~~ | **済み（#87）**: `write_todos` / `read_plan`。上の「計画と進捗」 | #87, #21 |
 | ~~P2~~ | ~~**コンテキスト超過からの回復**~~ | **済み（#88）**: 圧縮側は §5、モデル呼び出し側は §3 の 4（予算を絞って有限回呼び直し、尽きたら説明文で終える） | #88 |
-| P2 | **窓サイズの自動検出** | llama-server の `/props`（`n_ctx`）から窓を取る。compose 既定の 8192 と実サーバーの 32768 のようなずれを防ぐ | #89 |
+| ~~P2~~ | ~~**窓サイズの自動検出**~~ | **済み（#89）**: 上の「設定（環境変数）」。llama.cpp の `/props`・Ollama の `/api/show` から窓を取る | #89 |
 | P2 | **`SkillToolset` への移行** | 独自の `SkillRegistry`/`enable_skill` を ADK 標準（Agent Skills 仕様・段階的開示・リソース読み込み）に寄せ、保守コストを下げる | #90, #81 |
 | ~~P2~~ | ~~**ツール失敗の自己修正**~~ | **済み（#91）**: 比べて不採用。理由と上限・停止条件は `docs/design/reflect_retry_plugin.md` | #91 |
 | P2 | **モード切替の整理** | 圧縮とスキルで役割の多くが代替されたので、Meta-LLM によるモード切替を残すかどうかを評価で判断する（動的ツール削減 #81 と合わせて検討） | #92, #81 |
@@ -407,14 +464,14 @@ P3 の「モデル別ハーネスプロファイル」（PBI #110）について
   - 見直す条件: 対象にしたいモデルの nightly で、書式の失敗（スキーマ違反・存在しないツール名・壊れた JSON）が失敗の多数を占めたとき。分類にはテストの失敗の行では足りないので、そのときはエージェントのログ（LiteLLM の解析の失敗、ADK の関数呼び出しの誤り）も残す。実装はプロファイルの `text_actions` を入口にして Issue を起こす（今の `text_actions: false` はどこからも読まれない）
   - ついでに見えたこと: 2026-10-07 以降の `llama3.1:8b` の pass_rate の低下（1.0 → 0.25〜0.75）の失敗の行には、調査サブエージェント `dak_explorer` を呼んだものが多い（10-07〜10-09 の 5 回で落ちた 9 件のうち 5 件）。小型モデルにツールを絞る `tool_allowlist` / `max_tools` の適用（#81 / #92）の判断材料になる
 
-## 5. 2 度目の発端: 圧縮の要約リクエスト自身が窓を超えた（2026-09-14）
+## 5. 2 度目の発端: 圧縮の要約リクエスト自身が窓を超えた
 
 §3 のハーネスを入れた後、外部のクライアントから llama.cpp（Qwen3 27B, `n_ctx=32768`）の DAK に
 送ったタスクが次のエラーで止まり、「つづけて」を送っても同じエラーで即死するようになった。
 
 ```
 litellm.ContextWindowExceededError: request (50848 tokens) exceeds the available
-context size (32768 tokens)          ← 翌日の再送では 52152 tokens
+context size (32768 tokens)          ← 再送では 52152 tokens
 ```
 
 ### 何が起きていたか
@@ -426,7 +483,7 @@ agent ログのスタックトレース、ADK セッション DB（Postgres の 
 |---|------|------|
 | 1 | 例外は **モデル呼び出しではなく圧縮の要約呼び出し**（`compaction.py → LlmEventSummarizer.maybe_summarize_events`）から出ている | agent ログ |
 | 2 | 直前のモデル呼び出しのプロンプトは **20,439 トークン**（窓の 62%、ガードの予算内）。それを圧縮するための要約リクエストが **50,848 トークン** | セッション DB の `usage_metadata` と llama.cpp の 400 応答 |
-| 3 | 前回の圧縮（14:01）以降の 20 イベント（seed 込み）に含まれる **思考（thought）が約 23,000 文字**。しかもストリーミングで **約 5,600 個の数文字の thought パート**として保存されており、ADK の summarizer はその 1 つ 1 つを `dak_agent (thought): ` 付きの行にするので、要約プロンプトは 176,000 文字になった。ツール応答は ADK が 2,000 文字で切るが、思考と本文は無制限 | セッション DB / 再現スクリプト |
+| 3 | 前回の圧縮以降の 20 イベント（seed 込み）に含まれる **思考（thought）が約 23,000 文字**。しかもストリーミングで **約 5,600 個の数文字の thought パート**として保存されており、ADK の summarizer はその 1 つ 1 つを `dak_agent (thought): ` 付きの行にするので、要約プロンプトは 176,000 文字になった。ツール応答は ADK が 2,000 文字で切るが、思考と本文は無制限 | セッション DB / 再現スクリプト |
 | 4 | 思考はモデルのプロンプトにも入る（LiteLLM が `reasoning_content` として送り返し、Qwen3 のテンプレートは過去ターンの分も `<think>` として描画する。llama-server の `/apply-template` で確認）。ただしモデル側は思考 1 パート = 1 行ではなく本文として連結されるため、要約側だけが断片ごとのプレフィックスで 2.5 倍に膨れた | `lite_llm.py` / `/apply-template` |
 | 5 | 要約呼び出しは ADK が summarizer の `llm` を直接叩くため、`before_model_callback`（§3 のリクエストガード）を **通らない** | ADK `llm_event_summarizer.py` |
 | 6 | 圧縮のトリガは「最後に観測したプロンプトが閾値以上」で、失敗しても何も変わらないため **次のターンでも同じ圧縮が同じ入力で走り、同じ例外で死ぬ**。セッションが恒久的に詰む | ADK `compaction.py` |
@@ -460,8 +517,8 @@ ADK の `LlmEventSummarizer` を継承し、要約リクエストを自分で予
 ### 復旧の仕方
 
 この変更が入った agent では、詰んでいたセッションに次のメッセージを送るだけでよい。
-最初のモデル呼び出しの前に圧縮が走り、要約が窓内に収まってセッションが前に進む
-。実機の詰んだセッション `<session-id>` の 81 イベントを ADK の選択ロジックと本 summarizer に通して
+最初のモデル呼び出しの前に圧縮が走り、要約が窓内に収まってセッションが前に進む。
+詰んだセッションの 81 イベントを ADK の選択ロジックと本 summarizer に通して
 `llama-server /tokenize` で数えたところ、ADK 標準の要約プロンプトは **52,152 トークン**（エラーの数値と一致）、
 本 summarizer では **8,882 トークン**（予算 16K、32K 窓）に収まった。回避策として旧バージョンでは
 `DAK_CONTEXT_HARNESS=false` で圧縮ごと止められるが、その場合リクエストガードも消えるので勧めない。

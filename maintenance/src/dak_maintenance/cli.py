@@ -293,20 +293,21 @@ def _read_vulnerabilities(audit_dir: str | None) -> dict:
 
 
 def cmd_eval_record(args: argparse.Namespace) -> int:
-    summary = eval_history.summarize_junit(args.junit)
+    summary = eval_history.summarize_runs(args.junit)
     vulns = _read_vulnerabilities(args.audit_dir)
     rec = eval_history.make_record(summary, model=args.model, provider=args.provider,
                                    runner=args.runner, profile=args.profile, small_model=args.small_model,
                                    today=datetime.date.today(),
                                    vulnerabilities=vulns,
-                                   context=eval_history.context_metrics(args.junit))
+                                   context=eval_history.sum_context(args.junit),
+                                   args_judge_model=args.args_judge_model)
     os.makedirs(os.path.dirname(os.path.abspath(args.history)), exist_ok=True)
     with open(args.history, "a", encoding="utf-8") as f:
         f.write(json.dumps(rec) + "\n")
     label = (rec["model"] + (f", profile {rec['profile']}" if rec["profile"] else "")
              + (f", small_model {rec['small_model']}" if rec["small_model"] else ""))
     text = (f"### Nightly eval ({label})\n\n- pass_rate: **{rec['pass_rate']}** "
-            f"({rec['passed']}/{rec['total']}, skipped {rec['skipped']})\n")
+            f"({rec['passed']}/{rec['total']}, skipped {rec['skipped']}, runs {rec['runs']})\n")
     if vulns:
         parts = [f"{c} " + ("error" if v["error"] else str(len(v["ids"]))) for c, v in vulns.items()]
         text += f"- vulnerabilities: {', '.join(parts)}\n"
@@ -409,13 +410,14 @@ def build_parser() -> argparse.ArgumentParser:
     m.set_defaults(func=cmd_compare_models)
 
     r = sub.add_parser("eval-record", help="nightly-eval の結果を history.jsonl に 1 行追記する")
-    r.add_argument("--junit", required=True)
+    r.add_argument("--junit", required=True, action="append", help="JUnit XML。複数回の実行なら繰り返す")
     r.add_argument("--history", required=True, help="history.jsonl のパス（リリース eval-history の asset を落としたもの）")
     r.add_argument("--model", required=True)
     r.add_argument("--provider", default="ollama")
     r.add_argument("--runner", default="github-hosted")
     r.add_argument("--profile", default="", help="DAK_HARNESS_PROFILE に渡した名前（空なら未指定）")
     r.add_argument("--small-model", default="", help="DAK_SMALL_MODEL に渡した Meta-Agent のモデル（空なら未指定）")
+    r.add_argument("--args-judge-model", default="", help="引数の意味の一致を判定したモデル（空なら未指定）")
     r.add_argument("--audit-dir", default=None,
                    help="<component>.json（uv audit の JSON）が並ぶディレクトリ。無ければ vulnerabilities は空")
     r.set_defaults(func=cmd_eval_record)

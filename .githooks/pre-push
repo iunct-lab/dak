@@ -1,5 +1,6 @@
 #!/bin/sh
-# Scan the commits being pushed for secrets before they become public (#291).
+# Scan the commits being pushed for secrets before they become public (#291),
+# and run the public-sync check on HEAD (scripts/security/check.sh).
 # This repository is public: a push publishes. pre-commit only sees staged
 # changes, so commits made with `git commit --no-verify` are caught here.
 # (`git push --no-verify` skips this hook.) Enable: scripts/setup/install_hooks.sh
@@ -27,6 +28,6 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   sh "$root/scripts/security/check.sh" --range "$range" --no-checklist </dev/null || fail=1
 done
 if [ "$fail" != 0 ]; then
-  echo "pre-push: push stopped. Remove the secret from the commits (rewrite them), then push again." >&2
+  echo "pre-push: push stopped. Fix what check.sh marked NG above: a secret has to be removed from the commits (rewrite them); a public-sync line can be fixed in a new commit. Then push again." >&2
 fi
 exit "$fail"

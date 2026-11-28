@@ -2,7 +2,7 @@
 # 判定は `dak-maint license-check`（src/dak_maintenance/license.py）。
 # 許容外か不明の依存が入ったら CI の license ジョブが止まる。例外を足すかは利用者が決める。
 
-# 許容するライセンス（SPDX の ID）。2026-10-07 に利用者が決めた
+# 許容するライセンス（SPDX の ID）。決定は docs/maintenance/license-policy.md の「決定」
 allow = [
   "MIT",
   "Apache-2.0",
@@ -131,7 +131,7 @@ version = "0.39.0"
 license = "MIT"
 reviewed = "2026-10-22"
 
-# 許容の一覧に無くても個別に認める依存。2026-10-07 に利用者が決めた
+# 許容の一覧に無くても個別に認める依存。決定は docs/maintenance/license-policy.md の「決定」
 [[exceptions]]
 package = "psycopg2-binary"
 license = "LGPL-3.0-or-later"

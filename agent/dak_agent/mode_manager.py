@@ -2,10 +2,68 @@ import logging
 import os
 from typing import Any, List, MutableMapping, Tuple, Optional
 
+import httpx
+
 from . import meta_llm
 from .config import get_litellm_model_name
 
 logger = logging.getLogger(__name__)
+
+# Probing a self-hosted server must never stall startup.
+_PROBE_TIMEOUT_SECONDS = 1.5
+
+
+def _positive_int(value: Any) -> Optional[int]:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
+
+
+def _probe_llamacpp_context_window() -> Optional[int]:
+    """Ask a llama.cpp server (`OPENAI_API_BASE`) for its `n_ctx`; None on any failure."""
+    base = os.getenv("OPENAI_API_BASE")
+    if not base:
+        return None
+    base = base.rstrip("/")
+    if base.endswith("/v1"):
+        base = base[: -len("/v1")]
+    try:
+        resp = httpx.get(f"{base}/props", timeout=_PROBE_TIMEOUT_SECONDS)
+        resp.raise_for_status()
+        data = resp.json()
+        n_ctx = data.get("n_ctx")
+        if n_ctx is None:
+            n_ctx = data.get("default_generation_settings", {}).get("n_ctx")
+        return _positive_int(n_ctx)
+    except Exception:
+        return None
+
+
+def _probe_ollama_context_window(model_name: str) -> Optional[int]:
+    """Ask Ollama (`OLLAMA_API_BASE`) for the model's context length; None on any failure."""
+    base = os.getenv("OLLAMA_API_BASE")
+    if not base:
+        return None
+    try:
+        resp = httpx.post(
+            f"{base.rstrip('/')}/api/show",
+            json={"name": model_name.rsplit("/", 1)[-1]},
+            timeout=_PROBE_TIMEOUT_SECONDS,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        # A Modelfile `num_ctx` is the window Ollama serves with; `context_length`
+        # is the model's trained maximum, used only when no num_ctx is set.
+        for line in (data.get("parameters") or "").splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0] == "num_ctx" and parts[1].isdigit():
+                return _positive_int(int(parts[1]))
+        for key, value in data.get("model_info", {}).items():
+            if key.endswith("context_length"):
+                return _positive_int(value)
+        return None
+    except Exception:
+        return None
 
 # Session-state keys (ADK persists `callback_context.state` per session, even
 # across process restarts when a database SessionService is used). One
@@ -57,6 +115,12 @@ class ModeManager:
     def resolve_context_window(cls, model_name: str) -> int:
         """Resolve the context limit, allowing self-hosted endpoints to state it.
 
+        Order: MODEL_CONTEXT_WINDOW, llama.cpp `/props` (OPENAI_API_BASE set,
+        an `openai/` model litellm's map does not know), Ollama `/api/show`
+        (OLLAMA_API_BASE set, an `ollama/` or `ollama_chat/` model), litellm's
+        model map, default. Other models never probe, so a URL variable left set
+        for another service makes no extra request.
+
         A llama-server alias is intentionally provider-neutral and therefore is
         absent from LiteLLM's model map. Without an explicit override the agent
         could assume 128K while the server was launched with a smaller context.
@@ -67,13 +131,36 @@ class ModeManager:
                 value = int(configured)
                 if value <= 0:
                     raise ValueError
+                logger.info(
+                    "Context window resolved: %d tokens (source=explicit)", value
+                )
                 return value
             except ValueError:
                 logger.warning(
                     "Ignoring invalid MODEL_CONTEXT_WINDOW=%r; expected a positive integer.",
                     configured,
                 )
-        return cls._lookup_max_tokens(model_name)
+        provider = model_name.split("/", 1)[0] if "/" in model_name else ""
+        probes = []
+        if provider == "openai" and cls.known_context_window(model_name) is None:
+            probes.append(("llamacpp_probe", _probe_llamacpp_context_window))
+        if provider in ("ollama", "ollama_chat"):
+            probes.append(
+                ("ollama_probe", lambda: _probe_ollama_context_window(model_name))
+            )
+        for source, probe in probes:
+            probed = probe()
+            if probed is not None:
+                logger.info(
+                    "Context window resolved: %d tokens (source=%s)", probed, source
+                )
+                return probed
+        value = cls._lookup_max_tokens(model_name)
+        source = (
+            "litellm_map" if cls.known_context_window(model_name) is not None else "default"
+        )
+        logger.info("Context window resolved: %d tokens (source=%s)", value, source)
+        return value
 
     @classmethod
     def _lookup_max_tokens(cls, model_name: str) -> int:

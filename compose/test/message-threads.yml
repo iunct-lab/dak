@@ -1,0 +1,36 @@
+services:
+  # tests/integration/test_message_threads.py: DAK_ANTHROPIC_MESSAGE_THREADS=true, so an
+  # Anthropic model (anthropic/fake-claude, chosen with dak:model) runs its tool loop on a
+  # message thread. MODEL_CONTEXT_WINDOW=4000 and DAK_COMPACTION_INTERVAL=3 make the session
+  # compact after 3 invocations (the fake LLM's usage never reaches the token threshold).
+  # DAK_ALLOWED_MCP_URLS lets a call name this stack's mcp-server as its own MCP server
+  # (dak:tools), whose run_command then runs without a confirmation request.
+  agent-message-threads:
+    build: ./agent
+    ports:
+      - "127.0.0.1:8020:8000"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - DATABASE_URL=postgresql://username:${POSTGRES_PASSWORD}@postgres:5432/postgres
+      - SESSION_SERVICE_URI=postgresql+asyncpg://username:${POSTGRES_PASSWORD}@postgres:5432/postgres
+      - MCP_SERVER_URL=http://mcp-server:8000/mcp
+      - MODEL_NAME=openai/fake-threads-meta
+      - OPENAI_API_BASE=http://fake-llm:8080/v1
+      - OPENAI_API_KEY=dummy
+      - ANTHROPIC_API_BASE=http://fake-llm:8080
+      - ANTHROPIC_API_KEY=dummy
+      - DAK_ALLOWED_MODELS=anthropic/fake-claude
+      - DAK_ALLOWED_MCP_URLS=http://mcp-server:8000/
+      - DAK_ANTHROPIC_MESSAGE_THREADS=true
+      - MODEL_CONTEXT_WINDOW=4000
+      - DAK_COMPACTION_INTERVAL=3
+    depends_on:
+      - postgres
+      - fake-llm
+      - mcp-server
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/list-apps')"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 20s

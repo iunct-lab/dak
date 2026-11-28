@@ -78,7 +78,7 @@ KVM の使える Ubuntu 24.04 以上の Linux なら、mcp-server と同じホ�
   - (b) `docker run --rm … python -c "import hashlib; [hashlib.sha256(str(i).encode()).hexdigest() for i in range(200000)]"` の処理時間（コンテナの中で測る）
   - `SandboxManager` の流れどおりの `docker run -d … sleep infinity`（作成）、`docker exec … python -c pass`（実行 1 回）、`docker rm -f`（破棄）の時間
   - #283 の引数のうち効かないもの（非 root、読み取り専用のルート、tmpfs での実行、capability、通信の遮断、メモリ・PID・CPU の上限）
-- 実測しないもの: Docker Sandboxes（利用者の回答で一次資料の評価に変えた）、CubeSandbox（KVM の使えるホストが要る）
+- 実測しないもの: Docker Sandboxes（一次資料の評価に替えた）、CubeSandbox（KVM の使えるホストが要る）
 
 ### gVisor と runc（#298）
 

@@ -13,7 +13,7 @@ def _config():
 def test_ops_config_has_the_kit_shape():
     config = _config()
 
-    assert set(config) == {"envPrefix", "fields", "milestone", "sections", "storyPoints", "publicSync"}
+    assert set(config) == {"envPrefix", "fields", "milestone", "sections", "publicSync"}  # Story Points come from the kit, not from this file
     assert set(config["fields"]) == {"area", "kind", "priority", "phase"}
     assert config["envPrefix"] == "DAK"
     assert "projectUrl" not in config  # the private Project's URL comes from the variable DAK_PROJECT_URL, not from the public tree
@@ -22,7 +22,8 @@ def test_ops_config_has_the_kit_shape():
 def test_public_sync_targets_the_public_repository():
     sync = _config()["publicSync"]
 
-    assert set(sync) == {"target", "exclude", "rewrite"}
+    assert set(sync) == {"target", "exclude", "allowRefs", "rewrite"}
+    assert set(sync["allowRefs"]) <= set(sync["exclude"])  # the kit rejects an allowed path that exclude does not leave out
     assert sync["target"] == "iunct-lab/dak"
     for rel in sync["rewrite"]:  # exclude is absent from the public tree, where this test also runs
         assert (ROOT / rel).exists(), rel

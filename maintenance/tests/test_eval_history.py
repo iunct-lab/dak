@@ -4,7 +4,9 @@ import json
 import pytest
 
 from dak_maintenance.cli import main
-from dak_maintenance.eval_history import check_budget, context_metrics, count_runs, make_record, summarize_junit
+from dak_maintenance.eval_history import (
+    check_budget, context_metrics, count_runs, make_record, summarize_junit, summarize_runs,
+)
 
 JUNIT = """<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests">
 <testsuite name="pytest" errors="0" failures="1" skipped="0" tests="4">
@@ -38,7 +40,7 @@ def test_record_from_junit_keeps_old_keys_and_adds_provider(tmp_path):
     assert rec == {
         "date": "2026-10-02", "model": "llama3.1:8b", "total": 4, "passed": 3, "failed": 1,
         "skipped": 0, "pass_rate": 0.75, "provider": "ollama", "runner": "github-hosted", "profile": "",
-        "small_model": "", "vulnerabilities": {}, "context": {},
+        "small_model": "", "vulnerabilities": {}, "context": {}, "args_judge_model": "",
     }
     assert list(rec)[:7] == ["date", "model", "total", "passed", "failed", "skipped", "pass_rate"]
 
@@ -97,7 +99,7 @@ def test_record_cli_appends_one_line(tmp_path, monkeypatch):
     assert json.loads(lines[1])["profile"] == ""
     assert json.loads(lines[1])["small_model"] == ""
     assert out.read_text() == "pass_rate=0.75\n"
-    assert summary.read_text() == "### Nightly eval (bedrock/us.openai.gpt-5.6-luna)\n\n- pass_rate: **0.75** (3/4, skipped 0)\n"
+    assert summary.read_text() == "### Nightly eval (bedrock/us.openai.gpt-5.6-luna)\n\n- pass_rate: **0.75** (3/4, skipped 0, runs 1)\n"
 
 
 def test_record_cli_writes_the_profile(tmp_path, monkeypatch):
@@ -183,6 +185,86 @@ def test_record_cli_writes_the_context_metrics(tmp_path, monkeypatch):
     assert main(["eval-record", "--junit", str(junit), "--history", str(path), "--model", "llama3.2:3b"]) == 0
     assert json.loads(path.read_text())["context"]["overflow_rate"] == 0.125
     assert "- context: overflow_rate 0.125 (1/8), compactions 2, total_tokens 10000\n" in summary.read_text()
+
+
+def _run_xml(results):
+    """results: {testcase 名: "pass" | "fail" | "skip"} の JUnit XML（classname は t.X）。"""
+    child = {"pass": "", "fail": "<failure />", "skip": "<skipped />"}
+    cases = "".join(f'<testcase classname="t.X" name="{n}">{child[r]}</testcase>' for n, r in results.items())
+    n = len(results)
+    return (f'<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest" errors="0" '
+            f'failures="{list(results.values()).count("fail")}" skipped="{list(results.values()).count("skip")}" '
+            f'tests="{n}">{cases}</testsuite></testsuites>')
+
+
+def test_record_with_three_runs_has_runs_and_cases(tmp_path):
+    runs = [{"a": "pass", "b": "pass"}, {"a": "pass", "b": "fail"}, {"a": "pass", "b": "pass"}]
+    paths = []
+    for i, r in enumerate(runs):
+        p = tmp_path / f"r{i}.xml"
+        p.write_text(_run_xml(r), encoding="utf-8")
+        paths.append(str(p))
+    s = summarize_runs(paths)
+    assert s["runs"] == 3
+    assert s["cases"] == {"t.X::a": 1.0, "t.X::b": 0.667}
+    assert (s["total"], s["passed"], s["failed"], s["skipped"], s["pass_rate"]) == (6, 5, 1, 0, 0.833)
+
+
+def test_skip_is_not_a_pass_in_cases(tmp_path):
+    p1, p2 = tmp_path / "1.xml", tmp_path / "2.xml"
+    p1.write_text(_run_xml({"a": "pass"}), encoding="utf-8")
+    p2.write_text(_run_xml({"a": "skip"}), encoding="utf-8")
+    assert summarize_runs([str(p1), str(p2)])["cases"] == {"t.X::a": 0.5}
+
+
+def test_runs_count_only_existing_reports_and_a_missing_case_is_not_a_pass(tmp_path):
+    p1, p2 = tmp_path / "1.xml", tmp_path / "2.xml"
+    p1.write_text(_run_xml({"a": "pass", "b": "pass"}), encoding="utf-8")
+    p2.write_text(_run_xml({"a": "pass"}), encoding="utf-8")   # 途中で切れた回: b が無い
+    s = summarize_runs([str(p1), str(p2), str(tmp_path / "missing.xml")])
+    assert s["runs"] == 2
+    assert s["cases"] == {"t.X::a": 1.0, "t.X::b": 0.5}
+
+
+def test_record_with_one_run_has_runs_1_and_keeps_the_old_fields(tmp_path):
+    junit = tmp_path / "eval-report.xml"
+    junit.write_text(JUNIT, encoding="utf-8")
+    s = summarize_runs([str(junit)])
+    assert s["runs"] == 1
+    assert {k: v for k, v in s.items() if k not in ("runs", "cases")} == summarize_junit(str(junit))
+    rec = make_record(s, model="m", provider="ollama", runner="r", profile="", small_model="",
+                      today=datetime.date(2026, 10, 2))
+    assert list(rec)[:7] == ["date", "model", "total", "passed", "failed", "skipped", "pass_rate"]
+    assert (rec["total"], rec["passed"], rec["failed"], rec["pass_rate"]) == (4, 3, 1, 0.75)
+
+
+def test_record_has_the_args_judge_model(tmp_path, monkeypatch):
+    junit = tmp_path / "eval-report.xml"
+    junit.write_text(JUNIT, encoding="utf-8")
+    path = tmp_path / "history.jsonl"
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    base = ["eval-record", "--junit", str(junit), "--history", str(path), "--model", "m"]
+    assert main(base) == 0
+    assert main(base + ["--args-judge-model", "claude-haiku"]) == 0
+    first, second = (json.loads(line) for line in path.read_text().splitlines())
+    assert first["args_judge_model"] == ""
+    assert second["args_judge_model"] == "claude-haiku"
+
+
+def test_record_cli_takes_many_junit_and_sums_context(tmp_path, monkeypatch, capsys):
+    a, b = tmp_path / "a.xml", tmp_path / "b.xml"
+    a.write_text(JUNIT_CONTEXT, encoding="utf-8")
+    b.write_text(JUNIT_CONTEXT, encoding="utf-8")
+    path = tmp_path / "history.jsonl"
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    assert main(["eval-record", "--junit", str(a), "--junit", str(b), "--history", str(path), "--model", "m"]) == 0
+    rec = json.loads(path.read_text())
+    assert (rec["runs"], rec["total"]) == (2, 4)
+    assert rec["context"] == {"model_calls": 16, "overflow_calls": 2, "compactions": 4, "total_tokens": 20000,
+                              "overflow_rate": 0.125}
+    assert "runs 2" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("argv", [

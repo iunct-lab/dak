@@ -64,6 +64,25 @@ service (`environment`, `depends_on` in the map form, `volumes`) go into one new
 - Agent **must** use a tool for every turn.
 - Direct text responses are rejected by the validator.
 
+### 4. Anthropic Message Threads
+**Configuration** (`compose/test/message-threads.yml`, service `agent-message-threads`, host port 8020):
+- `DAK_ANTHROPIC_MESSAGE_THREADS=true`, model `anthropic/fake-claude` (the fake LLM's `/v1/messages`)
+- `MODEL_CONTEXT_WINDOW=4000`, `DAK_COMPACTION_INTERVAL=3`
+
+**Expected Behavior** (`tests/integration/test_message_threads.py`, read from the fake LLM's request log):
+- Setting off (the default `agent`): every request of a tool loop is whole, with no `thread` and no beta header.
+- Setting on: the first request is a `create` with `system` and `tools`; later ones are `continue` with only the new messages.
+- After a mode switch, and in the first invocation after a compaction: the request is a whole `create`.
+- A thread that expired mid-turn (`POST /threads/expire`): the `continue` is answered 404, the agent sends the whole request again as a `create`, and the reply arrives.
+
+### 5. Mode switching off
+**Configuration** (`compose/test/mode-switch.yml`, service `agent-no-modeswitch`, host port 8021):
+- `DISABLE_MODE_SWITCHING=true` (default `false`), model `openai/fake-no-modeswitch`
+
+**Expected Behavior** (`tests/integration/test_mode_switch_toggle.py`, read from the fake LLM's request log):
+- Switching on (the default `agent`): a `switch_mode` call is followed by one more model call, the Meta-Agent's, so a turn of a tool call and a text answer makes 3 requests.
+- Switching off (`DISABLE_MODE_SWITCHING=true`): the same turn makes 2 requests; `switch_mode` runs but no Meta-Agent call is made and the instruction and tools stay as they were.
+
 ## Browser Verification Plan (Manual/Agentic)
 
 The following scenarios must be verified via the BFF web UI (`http://localhost:8002`) to ensure the user experience is correct.

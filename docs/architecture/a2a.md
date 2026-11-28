@@ -277,7 +277,7 @@ fake-LLM の構成では、`compose/test/a2a.yml` の `card-keygen` が起動の
 - 範囲: MUST の要件だけ（`--level must`）、JSON-RPC だけ（`--transport jsonrpc`）。下の 6 テストを外し、残りが 1 つでも落ちたら CI を失敗にする
 - 結果: `reports/`（`compatibility.json`・`compatibility.html` など）を成果物 `a2a-tck-report` として残す（落ちたときも）
 
-外すテスト（`--deselect`。DAK の中では直せない 3 要件。§3.2。2026-10-08 の利用者の判断）:
+外すテスト（`--deselect`。DAK の中では直せない 3 要件。§3.2）:
 
 | テスト | 要件 | 外す理由 |
 |---|---|---|

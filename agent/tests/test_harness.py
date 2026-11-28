@@ -1,4 +1,5 @@
 """Tests for the context-engineering harness (dak_agent/harness.py)."""
+import asyncio
 import json
 import os
 import re
@@ -6,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from google.adk.models.llm_request import LlmRequest
+from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
 from dak_agent import harness
@@ -1108,6 +1110,82 @@ class TestRequestBudgetGuard:
         # The session's own Content object must not be mutated.
         assert old.parts[0].function_response.response["result"] == "z" * 4000
 
+
+    @staticmethod
+    def _loop(n, size=400, call_args=None):
+        contents = [types.Content(role="user", parts=[types.Part(text="original request")])]
+        for i in range(n):
+            contents.append(types.Content(role="model", parts=[types.Part(function_call=types.FunctionCall(
+                id=f"c{i}", name="read", args=call_args or {"i": i}))]))
+            contents.append(types.Content(role="user", parts=[types.Part(
+                function_response=types.FunctionResponse(id=f"c{i}", name="read", response={"r": "z" * size}))]))
+        return contents
+
+    def test_folds_old_tool_pairs_of_a_long_loop_within_budget(self):
+        request = LlmRequest(contents=self._loop(10))
+        last_two = request.contents[-2:]
+        # response bodies are already too big for pass 2 to help enough: budget below even the elided loop
+        elided = fit_request_to_budget(request, budget_tokens=300, keep_last=2)
+
+        contents = request.contents
+        assert elided > 0
+        assert sum(harness._content_tokens(c) for c in contents) <= 300
+        assert contents[-2:] == last_two  # keep_last untouched
+        assert contents[0].parts[0].text == "original request"
+        marker = contents[0].parts[-1].text
+        assert marker.endswith("earlier tool calls omitted]")
+        n = int(marker[1:].split()[0])
+        # one marker part on the first user turn; roles still alternate; calls and responses pair up by id
+        assert len(contents[0].parts) == 2
+        assert [c.role for c in contents] == ["user"] + ["model", "user"] * ((len(contents) - 1) // 2)
+        calls = [p.function_call.id for c in contents for p in c.parts if p.function_call]
+        responses = [p.function_response.id for c in contents for p in c.parts if p.function_response]
+        assert calls == responses
+        assert len(calls) + n == 10
+
+    def test_pair_folding_leaves_a_fitting_request_alone(self):
+        request = LlmRequest(contents=self._loop(3))
+        assert fit_request_to_budget(request, budget_tokens=100000, keep_last=2) == 0
+        assert len(request.contents) == 7
+
+    def test_a_turn_with_text_is_not_folded_as_a_pair(self):
+        contents = self._loop(4)
+        contents[1] = types.Content(role="model", parts=[*contents[1].parts, types.Part(text="note")])
+        request = LlmRequest(contents=contents)
+        fit_request_to_budget(request, budget_tokens=10, keep_last=2)
+        assert request.contents[1].parts[-1].text == "note"  # pair kept (its response too)
+        assert request.contents[2].parts[0].function_response.id == "c0"
+
+    def test_a_call_turn_with_a_signed_thought_is_folded_as_a_pair(self):
+        contents = self._loop(4)
+        contents[1] = types.Content(role="model", parts=[
+            types.Part(text="plan", thought=True, thought_signature=b"sig"), *contents[1].parts])
+        request = LlmRequest(contents=contents)
+        fit_request_to_budget(request, budget_tokens=10, keep_last=2)
+        ids = [p.function_call.id for c in request.contents for p in c.parts if p.function_call]
+        assert "c0" not in ids
+
+    def test_a_pair_whose_ids_do_not_match_is_not_folded(self):
+        contents = self._loop(4)
+        contents[2] = types.Content(role="user", parts=[types.Part(
+            function_response=types.FunctionResponse(id="other", name="read", response={"r": "z"}))])
+        request = LlmRequest(contents=contents)
+        fit_request_to_budget(request, budget_tokens=10, keep_last=2)
+        assert request.contents[1].parts[0].function_call.id == "c0"
+        assert request.contents[2].parts[0].function_response.id == "other"
+
+    def test_the_marker_never_adds_a_second_user_turn_or_touches_the_newest(self):
+        # No text user turn before the newest turns: the leading user turn is a tool response.
+        orphan = types.Content(role="user", parts=[types.Part(
+            function_response=types.FunctionResponse(id="x", name="read", response={"r": "z"}))])
+        contents = [orphan, *self._loop(4)[1:]]
+        last_two = contents[-2:]
+        request = LlmRequest(contents=contents)
+        fit_request_to_budget(request, budget_tokens=10, keep_last=2)
+        roles = [c.role for c in request.contents]
+        assert all(a != b for a, b in zip(roles, roles[1:])), roles
+        assert request.contents[-2:] == last_two
+        assert request.contents[0].parts[-1].text.endswith("earlier tool calls omitted]")
 
     def test_never_guts_the_compaction_summary(self):
         """The summary is a model-role text part; eliding it would drop the task
@@ -2502,3 +2580,464 @@ class TestSignedThoughtsAfterPrefixChange:
         await self._send(self._plugin(), state, self._request("anthropic/claude-haiku-5-5", extra_user_turns=20))
         shape = state[harness.STATE_LAST_REQUEST_SHAPE]
         assert shape["turns"] == 23 and isinstance(shape["contents"], str)
+
+
+class _ThreadContext:
+    """The callback context a message-thread request goes through: session state + invocation id."""
+
+    def __init__(self, state, invocation_id="inv1"):
+        self.state = state
+        self.invocation_id = invocation_id
+        self._invocation_context = MagicMock()
+
+
+class _Chunks:
+    """An async byte stream that yields the given chunks."""
+
+    def __init__(self, chunks):
+        self._chunks = chunks
+
+    async def __aiter__(self):
+        for chunk in self._chunks:
+            yield chunk
+
+    async def aclose(self):
+        pass
+
+
+class TestMessageThread:
+    """Anthropic message threads (beta): the tool loop of one invocation sends only what is new."""
+
+    MODEL = "anthropic/claude-haiku-5-5"
+
+    def _plugin(self, enabled=True):
+        return ContextHarnessPlugin(HarnessSettings(context_window=200_000, message_threads=enabled), "test-model")
+
+    def _request(self, calls, model=MODEL, system="sys"):
+        """The user's question, then `calls` finished tool calls (a call turn and its response turn each)."""
+        contents = [types.Content(role="user", parts=[types.Part(text="q")])]
+        for i in range(calls):
+            contents.append(types.Content(role="model", parts=[
+                types.Part(function_call=types.FunctionCall(id=str(i), name="t", args={"n": i}))]))
+            contents.append(types.Content(role="user", parts=[types.Part(function_response=types.FunctionResponse(
+                id=str(i), name="t", response={"result": f"r{i}"}))]))
+        tool = types.Tool(function_declarations=[types.FunctionDeclaration(name="t", description="d")])
+        return LlmRequest(model=model, contents=contents,
+                          config=types.GenerateContentConfig(system_instruction=system, tools=[tool]))
+
+    async def _send(self, plugin, state, request, message_id="msg_1", invocation_id="inv1"):
+        """before_model_callback, then the reply: the response hook writes its id into the call's box."""
+        ctx = _ThreadContext(state, invocation_id)
+        with patch("dak_agent.call_config.resolve_dak_settings", return_value={}):
+            await plugin.before_model_callback(callback_context=ctx, llm_request=request)
+        box = harness._THREAD_CALL.get()
+        if box is not None:
+            box["id"] = message_id
+        await plugin.after_model_callback(callback_context=ctx, llm_response=LlmResponse())
+        return harness._thread_type(request)
+
+    def _sent_nothing_extra(self, request):
+        options = request.config.http_options
+        return options is None or not (options.extra_body or options.headers)
+
+    @pytest.mark.asyncio
+    async def test_message_thread_off_by_default(self, monkeypatch):
+        monkeypatch.delenv("DAK_ANTHROPIC_MESSAGE_THREADS", raising=False)
+        request = self._request(2)
+        before = [c.model_dump_json() for c in request.contents]
+        state = {}
+        assert await self._send(self._plugin(enabled=False), state, request) is None
+        assert [c.model_dump_json() for c in request.contents] == before
+        assert request.config.system_instruction == "sys" and request.config.tools
+        assert self._sent_nothing_extra(request) and harness.STATE_THREAD not in state
+        assert not HarnessSettings.from_env("anthropic/claude-haiku-5-5").message_threads
+
+    @pytest.mark.asyncio
+    async def test_message_thread_not_for_other_providers(self):
+        # Claude on Bedrock or Vertex is not Anthropic's own API: threads do not exist there
+        for model in ("gemini/gemini-3-flash", "openai/gpt-5", "bedrock/converse/us.anthropic.claude-haiku-4-5",
+                      "vertex_ai/claude-sonnet-5-5"):
+            request = self._request(2, model=model)
+            state = {}
+            assert await self._send(self._plugin(), state, request) is None
+            assert len(request.contents) == 5 and request.config.system_instruction == "sys"
+            assert self._sent_nothing_extra(request) and harness.STATE_THREAD not in state
+
+    @pytest.mark.asyncio
+    async def test_message_thread_continue_sends_delta(self):
+        plugin, state = self._plugin(), {}
+        first = self._request(0)
+        assert await self._send(plugin, state, first, "msg_1") == "create"
+        assert first.config.system_instruction == "sys" and first.config.tools and len(first.contents) == 1
+
+        second = self._request(1)
+        assert await self._send(plugin, state, second, "msg_2") == "continue"
+        assert second.config.http_options.extra_body["thread"] == {"type": "continue", "previous_message_id": "msg_1"}
+        # only the tool result: the call turn is the reply the thread already holds
+        assert [c.role for c in second.contents] == ["user"]
+        assert second.contents[0].parts[0].function_response.response == {"result": "r0"}
+        assert second.config.system_instruction is None and second.config.tools is None
+
+        # the saved shape is the whole request's, so an unchanged earlier part keeps continuing
+        third = self._request(2)
+        assert await self._send(plugin, state, third, "msg_3") == "continue"
+        assert third.config.http_options.extra_body["thread"]["previous_message_id"] == "msg_2"
+        assert [c.parts[0].function_response.response for c in third.contents] == [{"result": "r1"}]
+        assert state[harness.STATE_LAST_REQUEST_SHAPE]["turns"] == 5
+        assert state[harness.STATE_THREAD] == {"invocation_id": "inv1", "model": self.MODEL, "message_id": "msg_3",
+                                            "sent_count": 5}
+
+    @pytest.mark.asyncio
+    async def test_message_thread_recreated_after_prefix_change(self):
+        for change in ("system", "earlier turn", "model"):
+            plugin, state = self._plugin(), {}
+            await self._send(plugin, state, self._request(0), "msg_1")
+            assert await self._send(plugin, state, self._request(1), "msg_2") == "continue"
+            second = self._request(2, system="sys2" if change == "system" else "sys",
+                                   model="anthropic/claude-sonnet-5-5" if change == "model" else self.MODEL)
+            if change == "earlier turn":  # a compaction rewrote the question
+                second.contents[0] = types.Content(role="user", parts=[types.Part(text="summary")])
+            assert await self._send(plugin, state, second, "msg_3") == "create", change
+            assert second.config.http_options.extra_body == {"thread": {"type": "create"}}
+            assert len(second.contents) == 5 and second.config.tools and second.config.system_instruction
+            # and the thread goes on from the new one
+            assert await self._send(plugin, state, self._request(3, system=second.config.system_instruction,
+                                                                 model=second.model),
+                                    "msg_4") == ("create" if change == "earlier turn" else "continue")
+
+    @pytest.mark.asyncio
+    async def test_message_thread_new_invocation_creates(self):
+        plugin, state = self._plugin(), {}
+        await self._send(plugin, state, self._request(0), "msg_1", invocation_id="inv1")
+        later = self._request(1)  # the next turn of the same session: a new invocation
+        assert await self._send(plugin, state, later, "msg_2", invocation_id="inv2") == "create"
+        assert len(later.contents) == 3 and later.config.tools
+        assert state[harness.STATE_THREAD]["invocation_id"] == "inv2"
+
+    @pytest.mark.asyncio
+    async def test_message_thread_without_a_reply_id_creates(self):
+        plugin, state = self._plugin(), {}
+        await self._send(plugin, state, self._request(0), message_id=None)
+        assert await self._send(plugin, state, self._request(1), "msg_2") == "create"
+
+    @pytest.mark.asyncio
+    async def test_message_thread_expired_is_sent_again_whole_as_create(self):
+        import litellm
+        from google.adk.models.llm_response import LlmResponse
+
+        plugin, state = self._plugin(), {}
+        await self._send(plugin, state, self._request(0), "msg_1")
+        request = self._request(1)
+        await self._send(plugin, state, request, "msg_2")
+        assert harness._thread_type(request) == "continue" and len(request.contents) == 1
+
+        seen = []
+
+        async def generate_content_async(llm_request, stream=False):
+            seen.append((harness._thread_type(llm_request), len(llm_request.contents),
+                         llm_request.config.system_instruction, bool(llm_request.config.tools)))
+            harness._THREAD_CALL.get()["id"] = "msg_new"
+            yield LlmResponse(content=types.Content(role="model", parts=[types.Part(text="ok")]))
+
+        ctx = _ThreadContext(state)
+        ctx._invocation_context.agent.canonical_model.generate_content_async = generate_content_async
+        error = litellm.NotFoundError(message="previous_message_id not found", model="m", llm_provider="anthropic")
+        with patch("dak_agent.call_config.resolve_dak_settings", return_value={}):
+            response = await plugin.on_model_error_callback(callback_context=ctx, llm_request=request, error=error)
+            assert seen == [("create", 3, "sys", True)] and response.content.parts[0].text == "ok"
+            await plugin.after_model_callback(callback_context=ctx, llm_response=response)
+            assert state[harness.STATE_THREAD]["message_id"] == "msg_new"
+            # a 404 of a request that was not a continue is not this plugin's to answer
+            assert await plugin.on_model_error_callback(
+                callback_context=ctx, llm_request=self._request(0), error=error) is None
+
+    @pytest.mark.asyncio
+    async def test_message_thread_reply_id_belongs_to_its_own_call(self):
+        """LiteLlm is shared by every session: two calls in flight each get their own reply's id."""
+        import httpx
+
+        async def reply(request):
+            await asyncio.sleep(0.01 * int(request.url.params["n"]))
+            return httpx.Response(200, json={"id": f"msg_{request.url.params['n']}"})
+
+        async def call(n):
+            box = {"id": None}
+            harness._THREAD_CALL.set(box)
+            async with httpx.AsyncClient(transport=httpx.MockTransport(reply),
+                                         event_hooks={"response": [harness._capture_message_id]}) as client:
+                await asyncio.sleep(0.005 * (3 - n))
+                await client.get(f"http://x/?n={n}")
+            return box["id"]
+
+        assert await asyncio.gather(*(call(n) for n in (1, 2, 3))) == ["msg_1", "msg_2", "msg_3"]
+
+    @pytest.mark.asyncio
+    async def test_message_thread_client_moves_thread_to_the_top_level(self):
+        client = harness.ThreadingLiteLLMClient()
+        with patch("google.adk.models.lite_llm._ensure_litellm_imported"), \
+                patch("google.adk.models.lite_llm.acompletion", new=AsyncMock(return_value="r")) as completion:
+            await client.acompletion("anthropic/m", [], None, extra_body={"thread": {"type": "create"}, "x": 1})
+            kwargs = completion.call_args.kwargs
+            assert kwargs["thread"] == {"type": "create"} and kwargs["extra_body"] == {"x": 1}
+            assert kwargs["client"] is client._http
+            await client.acompletion("anthropic/m", [], None, extra_body={"thread": {"type": "create"}})
+            assert "extra_body" not in completion.call_args.kwargs
+
+    @pytest.mark.asyncio
+    async def test_message_thread_overflow_on_a_continue_retries_the_whole_request(self):
+        """The thread holds the earlier context: a continue rejected for size is retried
+        whole, as a new thread (elision can shrink that), not as the same continue."""
+        plugin, state = self._plugin(), {}
+        await self._send(plugin, state, self._request(0), "msg_1")
+        request = self._request(1)
+        await self._send(plugin, state, request, "msg_2")
+        assert harness._thread_type(request) == "continue"
+
+        seen = []
+
+        async def generate_content_async(llm_request, stream=False):
+            seen.append((harness._thread_type(llm_request), llm_request.config.system_instruction,
+                         bool(llm_request.config.tools)))
+            yield LlmResponse(content=types.Content(role="model", parts=[types.Part(text="ok")]))
+
+        ctx = _ThreadContext(state)
+        ctx._invocation_context.agent.canonical_model.generate_content_async = generate_content_async
+        error = RuntimeError("prompt is too long: 250000 tokens > 200000 maximum")
+        assert harness.is_context_overflow_error(error)
+        with patch("dak_agent.call_config.resolve_dak_settings", return_value={}):
+            response = await plugin.on_model_error_callback(callback_context=ctx, llm_request=request, error=error)
+        # outside any thread: one made of the elided request would not match the next request
+        assert seen == [(None, "sys", True)] and response.content.parts[0].text == "ok"
+        assert state[harness.STATE_THREAD] is None
+        assert await self._send(plugin, state, self._request(2), "msg_3") == "create"
+
+    def test_message_thread_model_is_built_only_when_enabled_for_anthropic(self, monkeypatch):
+        from types import SimpleNamespace
+        from google.adk.models.lite_llm import LiteLLMClient
+        from dak_agent.adaptive_agent import AdaptiveAgent
+
+        def build(name):  # a per-call dak:model
+            return AdaptiveAgent._model_for(SimpleNamespace(_llm_model_cache={}), name)
+
+        monkeypatch.delenv("DAK_ANTHROPIC_MESSAGE_THREADS", raising=False)
+        monkeypatch.delenv("DAK_CONTEXT_HARNESS", raising=False)
+        plain = build("anthropic/claude-haiku-5-5")
+        assert type(plain.llm_client) is LiteLLMClient and "extra_headers" not in plain._additional_args
+        monkeypatch.setenv("DAK_ANTHROPIC_MESSAGE_THREADS", "true")
+        threaded = build("anthropic/claude-haiku-5-5")
+        assert isinstance(threaded.llm_client, harness.ThreadingLiteLLMClient)
+        assert threaded._additional_args["extra_headers"] == {"anthropic-beta": "message-threads-2026-08-12"}
+        for other in ("gemini-3-flash", "bedrock/converse/us.anthropic.claude-haiku-4-5"):
+            built = build(other)
+            assert type(built.llm_client) is LiteLLMClient and "extra_headers" not in built._additional_args
+
+    @pytest.mark.asyncio
+    async def test_message_thread_stream_id_is_read_as_it_passes(self):
+        """A streamed (SSE) reply is passed on as it comes; its message_start id is kept on the way."""
+        import httpx
+
+        events = [b'event: message_start\ndata: {"type": "message_start", "message": {"id": "msg_s", "type": "message"}}\n\n',
+                  b'event: content_block_delta\ndata: {"type": "content_block_delta", "delta": {"text": "hi"}}\n\n']
+        box = {"id": None}
+        harness._THREAD_CALL.set(box)
+
+        async def reply(request):
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=httpx.ByteStream(b"".join(events)))
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reply),
+                                     event_hooks={"response": [harness._capture_message_id]}) as client:
+            async with client.stream("POST", "http://x/v1/messages") as response:
+                assert box["id"] is None  # nothing is read before the caller reads
+                body = b"".join([chunk async for chunk in response.aiter_bytes()])
+        assert box["id"] == "msg_s" and body == b"".join(events)  # passed on unchanged
+
+        # a compressed stream: the hook sees the transport's bytes, the caller the inflated ones
+        import gzip
+        import zlib
+        for encoding, body, expect in (("gzip", gzip.compress(b"".join(events)), "msg_s"),
+                                       ("gzip", b"not gzip at all", None),
+                                       ("gzip", gzip.compress(b": keepalive\n\n") + b"x" * 200_000, None),  # after the member
+                                       ("deflate", zlib.compress(b"".join(events)), None),  # only gzip is read
+                                       ("br", b"\x0b\x80not-brotli", None)):
+            box = {"id": None}
+            harness._THREAD_CALL.set(box)
+            stream = httpx.Response(200, headers={"content-type": "Text/Event-Stream", "content-encoding": encoding},
+                                    stream=httpx.ByteStream(body))
+            await harness._capture_message_id(stream)
+            assert [chunk async for chunk in stream.stream] == [body] and box["id"] == expect, encoding
+
+        # only the first event's message.id: a later msg_ id (a stream without message_start) is not taken
+        box = {"id": None}
+        harness._THREAD_CALL.set(box)
+        other = (b'event: ping\ndata: {"type": "ping"}\n\n'
+                 b'event: content_block_delta\ndata: {"type": "content_block_delta", "delta": {"text": "\\"id\\": \\"msg_x\\""}, "id": "msg_y"}\n\n')
+        stream = httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=httpx.ByteStream(other))
+        await harness._capture_message_id(stream)
+        assert [chunk async for chunk in stream.stream] == [other] and box["id"] is None
+
+        # a comment-only block (keep-alive) before message_start is skipped
+        box = {"id": None}
+        harness._THREAD_CALL.set(box)
+        stream = httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                stream=httpx.ByteStream(b": keepalive\n\n" + b"".join(events)))
+        await harness._capture_message_id(stream)
+        assert len([chunk async for chunk in stream.stream]) == 1 and box["id"] == "msg_s"
+
+        # what is kept to search stays bounded, however much a compressed stream holds
+        box = {"id": None}
+        harness._THREAD_CALL.set(box)
+        sniffer = harness._MessageIdSniffer(httpx.ByteStream(b""), box, "gzip")
+        big = gzip.compress(b"x" * (4 * 1024 * 1024))
+        chunks = [big[i:i + 4096] for i in range(0, len(big), 4096)]
+        sniffer._inner = _Chunks(chunks)
+        assert [chunk async for chunk in sniffer] == chunks
+        limit = harness._MessageIdSniffer._HEAD_LIMIT
+        assert box["id"] is None and sniffer._head == b"" and sniffer._inflate is None  # let go once it stops
+        assert limit == 64 * 1024
+
+        # CR-only line ends (SSE allows CRLF, LF or CR)
+        box = {"id": None}
+        harness._THREAD_CALL.set(box)
+        cr = b"".join(events).replace(b"\n", b"\r")
+        stream = httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=httpx.ByteStream(cr))
+        await harness._capture_message_id(stream)
+        assert [chunk async for chunk in stream.stream] == [cr] and box["id"] == "msg_s"
+
+        box = {"id": None}
+        harness._THREAD_CALL.set(box)
+        await harness._capture_message_id(httpx.Response(200, json={"id": "msg_j"}))
+        assert box["id"] == "msg_j"
+        for not_an_id in (123, "chatcmpl-1", ""):  # only a message id continues a thread
+            box = {"id": None}
+            harness._THREAD_CALL.set(box)
+            await harness._capture_message_id(httpx.Response(200, json={"id": not_an_id}))
+            assert box["id"] is None, not_an_id
+
+    @pytest.mark.asyncio
+    async def test_message_thread_expired_then_too_big_takes_the_size_retry(self):
+        """The whole request sent again after a 404 can itself be too big: the size retry takes it."""
+        import litellm
+
+        plugin, state = self._plugin(), {}
+        await self._send(plugin, state, self._request(0), "msg_1")
+        request = self._request(1)
+        await self._send(plugin, state, request, "msg_2")
+        seen = []
+
+        async def generate_content_async(llm_request, stream=False):
+            seen.append(harness._thread_type(llm_request))
+            if len(seen) == 1:
+                raise RuntimeError("prompt is too long: 250000 tokens > 200000 maximum")
+            yield LlmResponse(content=types.Content(role="model", parts=[types.Part(text="ok")]))
+
+        ctx = _ThreadContext(state)
+        ctx._invocation_context.agent.canonical_model.generate_content_async = generate_content_async
+        error = litellm.NotFoundError(message="previous_message_id not found", model="m", llm_provider="anthropic")
+        with patch("dak_agent.call_config.resolve_dak_settings", return_value={}):
+            response = await plugin.on_model_error_callback(callback_context=ctx, llm_request=request, error=error)
+        assert seen == ["create", None] and response.content.parts[0].text == "ok"
+
+    @pytest.mark.asyncio
+    async def test_message_thread_tool_name_litellm_rewrites_goes_whole(self):
+        """LiteLLM maps a rewritten tool name (``lookup.item`` → ``lookup_item``) back from the
+        request's own tools, which a continue does not send: such a request goes whole."""
+        plugin, state = self._plugin(), {}
+
+        def dotted(request):
+            request.config.tools[0].function_declarations[0].name = "lookup.item"
+            return request
+
+        await self._send(plugin, state, dotted(self._request(0)), "msg_1")
+        request = dotted(self._request(1))
+        assert await self._send(plugin, state, request, "msg_2") == "create"
+        assert request.config.tools and len(request.contents) == 3
+
+    @pytest.mark.asyncio
+    async def test_message_thread_recreated_after_an_elision(self):
+        """An elision may rewrite the newest model turn (the reply the thread holds), which the
+        earlier-parts check does not see: the request goes whole."""
+        plugin, state = self._plugin(), {}
+        await self._send(plugin, state, self._request(0), "msg_1")
+        with patch("dak_agent.harness.fit_request_to_budget", return_value=1):
+            request = self._request(1)
+            assert await self._send(plugin, state, request, "msg_2") == "create"
+        assert len(request.contents) == 3 and request.config.tools
+
+    @pytest.mark.asyncio
+    async def test_message_thread_goes_on_after_signed_thoughts_were_dropped(self):
+        """After a change drops the signed thoughts, later requests drop the same ones again: what is
+        sent then matches the last request, so the new thread continues."""
+        plugin, state = self._plugin(), {}
+
+        def with_thought(request):
+            request.contents[1].parts.insert(0, types.Part(text="th", thought=True, thought_signature=b"sig"))
+            return request
+
+        await self._send(plugin, state, with_thought(self._request(1)), "msg_1")
+        changed = with_thought(self._request(2, system="sys2"))
+        assert await self._send(plugin, state, changed, "msg_2") == "create"
+        assert await self._send(plugin, state, with_thought(self._request(3, system="sys2")), "msg_3") == "continue"
+
+    def test_message_thread_needs_the_context_harness(self, monkeypatch):
+        """The thread is run by the harness's callbacks: without them the setting changes nothing."""
+        from google.adk.models.lite_llm import LiteLLMClient
+
+        monkeypatch.setenv("DAK_ANTHROPIC_MESSAGE_THREADS", "true")
+        monkeypatch.setenv("DAK_CONTEXT_HARNESS", "false")
+        assert not harness.message_threads_enabled()
+        built = harness.lite_llm_for("anthropic/claude-haiku-5-5")
+        assert type(built.llm_client) is LiteLLMClient and "extra_headers" not in built._additional_args
+
+    def test_message_thread_startup_model_gets_the_thread_client(self):
+        """The startup model (no dak:model) is built by the same function as a per-call one."""
+        import subprocess
+        import sys
+
+        env = {**os.environ, "DAK_ANTHROPIC_MESSAGE_THREADS": "true", "MODEL_NAME": "anthropic/claude-haiku-5-5"}
+        env.pop("DAK_CONTEXT_HARNESS", None)
+        out = subprocess.run(
+            [sys.executable, "-c", "from dak_agent import agent; print(type(agent.model.llm_client).__name__)"],
+            env=env, capture_output=True, text=True, timeout=120, cwd=os.path.dirname(os.path.dirname(__file__)))
+        assert out.stdout.strip().splitlines()[-1] == "ThreadingLiteLLMClient", out.stderr[-2000:]
+
+def test_fixed_request_tokens_matches_openai_tools():
+    """The fixed part is counted in the OpenAI `tools` form LiteLLM sends, not the genai JSON.
+
+    The reference is ADK's own converter (what LiteLLM sends and the fake-LLM receives), so a
+    change in the wire form on an ADK upgrade fails here instead of drifting silently.
+    """
+    from google.adk.models.lite_llm import _function_declaration_to_tool_param
+    from google.adk.tools import FunctionTool
+
+    def search_docs(query: str, limit: int = 5, tags: list[str] | None = None) -> str:
+        """Search the documentation index and return matching passages."""
+
+    def read_file(path: str) -> str:
+        """Read a UTF-8 text file from the workspace."""
+
+    with_result_schema = types.FunctionDeclaration(  # an MCP tool with an outputSchema
+        name="list_files", description="List files under a directory.",
+        parameters_json_schema={"type": "object", "properties": {"path": {"type": "string"}}},
+        response_json_schema={"type": "object", "properties": {"result": {"type": "string"}},
+                              "required": ["result"]})
+    genai_schema = types.FunctionDeclaration(  # the genai `Schema` path (camelCase on the wire)
+        name="fetch_page", description="Fetch a page.",
+        parameters=types.Schema(type="OBJECT", properties={
+            "urls": types.Schema(type="ARRAY", items=types.Schema(type="STRING"), min_items=1)},
+            required=["urls"]))
+    declarations = [FunctionTool(f)._get_declaration() for f in (search_docs, read_file)]
+    declarations = (declarations + [with_result_schema, genai_schema]) * 8
+    tool = types.Tool(function_declarations=declarations)
+    request = LlmRequest(config=types.GenerateContentConfig(tools=[tool]))
+
+    sent = [_function_declaration_to_tool_param(d) for d in declarations]
+    actual = harness.estimate_tokens(json.dumps(sent, ensure_ascii=False))
+    old = harness.estimate_tokens(tool.model_dump_json(exclude_none=True))
+    new = harness._fixed_request_tokens(request)
+
+    assert abs(new - actual) / actual <= 0.05
+    assert abs(new - actual) < abs(old - actual)
+    # Each declaration on its own, including the result schema rendered into the description.
+    for d, wire in zip(declarations[:4], sent[:4]):
+        expected = harness.estimate_tokens(json.dumps(wire, ensure_ascii=False))
+        assert abs(harness._declaration_request_tokens(d) - expected) <= max(3, expected * 0.05), d.name

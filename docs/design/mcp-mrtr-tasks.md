@@ -8,6 +8,8 @@ Tasks 拡張（`io.modelcontextprotocol/tasks`、SEP-2663）を `run_command` �
 
 - MCP 2026-07-28 版の変更一覧（MRTR は SEP-2322、Tasks は SEP-2663）:
   https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/changelog.mdx
+- 拡張の成熟度（SEP-3392 Extension Lifecycle、2026-10-29 に Final）: Experimental・Beta の拡張は、同じ識別子のまま破壊的に変わりうる（互換の約束は無い）。Stable は、本体の新しい版に合わせて出す拡張の新しい revision でだけ変わる。
+  https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/3392-extension-lifecycle.md 。Beta の拡張は Stable になるか、本体（Core）に昇格する。MCP の拡張の一覧（https://modelcontextprotocol.io/extensions/overview 、2026-11-19 に確認）は MCP Tasks を Beta（行き先は Core）と載せる。判断軸は `docs/design/mcp-2026-07-28.md` の「拡張を採るときの判断軸」
 - python の mcp SDK のマルチラウンドの説明（`Resolve`・`Elicit`・`ElicitationResult`）: https://py.sdk.modelcontextprotocol.io/v2/handlers/multi-round-trip/
 - mcp SDK v2.2.0 のリリースノート（「The tasks extension (SEP-2663) … not implemented yet」）:
   https://github.com/modelcontextprotocol/python-sdk/releases/tag/v2.2.0 。最新の v2.3.0（2026-10-02）のリリースノートに Tasks の記述は無い
@@ -110,12 +112,13 @@ MRTR も Tasks も MCP の標準の機能で、使うなら標準のまま使う
 - MRTR: ADK の `McpTool` が `input_required` を扱う（`allow_input_required` か SDK の `Client` の MRTR の driver を使い、問いを ADK の確認フローに渡す）ようになったとき。
   確認・Payment Required・質問のどれをサーバの MRTR に移すかは、そのとき上の比較表で決める。Payment Required は、答えを利用者かモデルの判断に通す形で受けられることが条件
 - Tasks: mcp SDK が Tasks を実装し（python-sdk #2806）、かつ ADK が `McpToolset` で Tasks を扱う（adk-python #6826）ようになったとき
+- Tasks の成熟度: Tasks の拡張の段階（SEP-3392）が Beta から変わった（本体へ昇格した、Stable になった）とき。このときは採否と既定（opt-in か）を確かめ直す。実装の PBI は上の Tasks の契機（前提）を待つ。上の Tasks の契機が先に来て Beta のまま採るなら、設定で opt-in にする
 
 `run_command` の 60 秒のタイムアウトを設定で変えられるようにするのは、Tasks の代わりではない（長い処理を受け付けて後で結果を取りに来る仕組みにはならない）。この採否とは別の小さな改善として、要るときに別の要望で扱う。
 
-## 採否（2026-10-27）
+## 採否
 
-利用者の回答: 「A'でよい」。A' は「標準（MRTR・Tasks）を採る方針を決め、実装は SDK と ADK の対応を待つ。独自の代わりは作らない」。
+標準（MRTR・Tasks）を採る方針に決めた。実装は SDK と ADK の対応を待つ。独自の代わりは作らない。
 
 - MRTR: 採る方針。今は実装しない（ADK の対応待ち）
 - Tasks: 採る方針。今は実装しない（mcp SDK と ADK の対応待ち）
@@ -132,6 +135,7 @@ MRTR も Tasks も MCP の標準の機能で、使うなら標準のまま使う
 2. **題**: `run_command` の長い実行を Tasks 拡張で受け付け、DAK のエージェントが結果を取りに来られる
    - 前提: mcp SDK が Tasks を実装（python-sdk #2806）し、ADK の `McpToolset` が Tasks を扱う（adk-python #6826）
    - 受け入れ条件の案:
+     - 拡張の版（識別子と、settings の `revision`）を固定し、その版の形を確かめるテストがある。成熟度（SEP-3392）が Beta 以下の拡張は同じ識別子で壊れうるため（検証: mcp-server の単体テストで、固定した版の `tasks/get` などの応答の形を断言する）
      - Tasks に対応したクライアントからの `run_command` が task として受け付けられ、60 秒を超えるコマンドの結果を `tasks/get` で受け取れる（検証: mcp-server の単体テスト）
      - DAK のエージェントから長いコマンドを実行すると、タイムアウトで終わらずに結果が返る（検証: 統合テスト）
      - Tasks に対応しないクライアントからは、今の `tools/call` のまま使える（検証: 既存のテスト）

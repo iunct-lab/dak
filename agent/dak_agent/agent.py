@@ -15,7 +15,6 @@ apply_patches()
 setup_telemetry()
 
 from google.adk.apps import App
-from google.adk.models.lite_llm import LiteLlm
 from google.adk.tools import FunctionTool
 from google.adk.tools.mcp_tool import McpToolset, StreamableHTTPConnectionParams
 from pydantic import ConfigDict
@@ -30,6 +29,7 @@ from .harness import (
     ContextHarnessPlugin,
     HarnessSettings,
     harness_enabled,
+    lite_llm_for,
     make_compaction_config,
     make_get_context_remaining_tool,
     make_new_context_tool,
@@ -56,6 +56,7 @@ mcp_toolset = PatchedMcpToolset(
 # --- Feature flags ---
 enforcer_mode = os.getenv("ENABLE_ENFORCER_MODE", "false").lower() == "true"
 ap2_enabled = os.getenv("ENABLE_AP2_PROTOCOL", "false").lower() == "true"
+disable_mode_switching = os.getenv("DISABLE_MODE_SWITCHING", "false").lower() == "true"
 
 # --- Tools ---
 root_agent_tools = [mcp_toolset] + make_builtin_tools(enforcer_mode)
@@ -68,7 +69,7 @@ if ap2_enabled:
 # --- Model ---
 model_name = resolve_model_name()
 formatted_model_name = get_litellm_model_name(model_name)
-model = LiteLlm(model=formatted_model_name)
+model = lite_llm_for(formatted_model_name)  # the thread client when DAK_ANTHROPIC_MESSAGE_THREADS is on
 
 # --- Harness settings (resolved once for the startup model; carries the profile) ---
 harness_settings = HarnessSettings.from_env(formatted_model_name)
@@ -131,6 +132,7 @@ root_agent = AdaptiveAgent(
     after_model_callback=after_model_callback,
     mcp_url=mcp_url,
     skills_dirs=skills_dirs,
+    disable_mode_switching=disable_mode_switching,
 )
 
 # --- Tool permissions (always on, harness or not) ---

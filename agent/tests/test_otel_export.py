@@ -131,7 +131,7 @@ from opentelemetry import trace
 setup_telemetry()
 
 def echo(text: str) -> dict:
-    return {"result": "ok"}
+    return {"result": "MARKER-RESULT"}
 
 class Scripted(BaseLlm):
     calls: int = 0
@@ -163,14 +163,21 @@ def _run_tool(sink, **env):
     subprocess.run([sys.executable, "-c", TOOL_CODE], capture_output=True, text=True, check=True, env=base, timeout=90)
 
 
-def test_content_off_by_default(otlp_sink):
+def test_content_off(otlp_sink):
     _run_tool(otlp_sink)
     assert any(s["attributes"].get("gen_ai.operation.name") == "execute_tool" for s in otlp_sink.spans)
     values = [v for s in otlp_sink.spans for v in s["attributes"].values()]
-    assert not [v for v in values if "MARKER" in v]
+    for marker in ("MARKER-PROMPT", "MARKER-ARG", "MARKER-RESULT", "MARKER-REPLY"):
+        assert not [v for v in values if marker in v], marker
 
 
-def test_content_opt_in_tool_arguments(otlp_sink):
+def test_content_opt_in(otlp_sink):
+    """SPAN_ONLY: ADK itself (not DAK) puts the tool's arguments and result on `execute_tool`; v2 has no `call_llm` span."""
     _run_tool(otlp_sink, OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT="SPAN_ONLY")
     [tool] = [s for s in _tools(otlp_sink) if s["attributes"].get("gen_ai.tool.name") == "echo"]
     assert "MARKER-ARG" in tool["attributes"]["gen_ai.tool.call.arguments"]
+    assert "MARKER-RESULT" in tool["attributes"]["gen_ai.tool.call.result"]
+    assert not [s for s in otlp_sink.spans if s["name"].startswith("call_llm")]
+    values = [v for s in otlp_sink.spans for v in s["attributes"].values()]
+    for marker in ("MARKER-PROMPT", "MARKER-REPLY"):  # the model call's prompt and reply (gen_ai.input/output.messages)
+        assert [v for v in values if marker in v], marker

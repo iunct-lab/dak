@@ -110,8 +110,9 @@ def setup_telemetry() -> None:
     except Exception as e:
         logger.warning(f"[OTel] Skipping OTLP export: {type(e).__name__} - {e}")
     if not _langfuse_configured():
-        # ADK's own spans carry prompts, replies and tool arguments unless told not to;
-        # without LangFuse nothing needs them, and the OTel GenAI conventions make them opt-in.
+        # Under ADK's v2 telemetry the content on the spans is decided by the standard
+        # OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT; this still keeps it off ADK's
+        # legacy and live-mode spans, which nothing needs without LangFuse.
         os.environ.setdefault("ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS", "false")
     else:
         try:
