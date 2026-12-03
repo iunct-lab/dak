@@ -22,16 +22,16 @@
 | ハッシュ | sdist と wheel を sha256 付きで固定 | `agent/uv.lock:1418-1426` |
 | 宣言 | 下限だけ `litellm>=1.91.0`。extras（`[proxy]` 等）なし | `agent/pyproject.toml:24`、`agent/uv.lock:547` |
 | 他のロック | `tests/integration` も litellm 1.105.1（`>=1.104.0`）。bff・cli・mcp-server・maintenance に litellm は無い | `tests/integration/pyproject.toml:19`、`tests/integration/uv.lock:1303-1326` |
-| インストール | agent のイメージは `uv sync` でロックから入れる | `agent/Dockerfile:18,33` |
+| インストール | compose 用は `uv sync --locked`（ロックとずれたらビルドが止まる）、Lambda 用はハッシュつきの `uv export` を `pip install` に渡す | `agent/Dockerfile:18,33`、`agent/Dockerfile.lambda:21-22` |
 
 ### litellm の使い方（4 種類。SDK のみ）
 
-1. `LiteLlm`（ADK のラッパー）の生成: `agent/dak_agent/agent.py:71`、`agent/dak_agent/adaptive_agent.py:637`（呼び出しごとのモデル切り替え `dak:model`）、手動の計測スクリプト `agent/scripts/measure_prompt_cache.py`（本番経路ではない）
-2. 直接の `litellm.completion`: `agent/dak_agent/meta_llm.py:46,54`（Meta-Agent の JSON 応答。呼び出し元は `agent/dak_agent/mode_manager.py:238-241`）
-3. 直接の `litellm.get_model_info`: `agent/dak_agent/mode_manager.py:103`（コンテキスト窓の解決。`agent/dak_agent/harness.py:683-688` が使う）
+1. `LiteLlm`（ADK のラッパー）の生成: `agent/dak_agent/agent.py:72`、`agent/dak_agent/adaptive_agent.py:637`（呼び出しごとのモデル切り替え `dak:model`）。どちらも `agent/dak_agent/harness.py:1127-1134` の `lite_llm_for` で組み立てる。ほかに、手動の計測スクリプト `agent/scripts/measure_prompt_cache.py:72`（本番経路ではない。`--api-base` で送信先を指せるが、渡すのは手元で回す人。下の注記）
+2. 直接の `litellm.completion`: `agent/dak_agent/meta_llm.py:46,54`（Meta-Agent の JSON 応答。呼び出し元は `agent/dak_agent/mode_manager.py:326-328`）。本番経路ではないが、統合テストの実 LLM スモーク `tests/integration/test_smoke_real_llm.py:164` の `test_minimal_overhead_matches_direct_call`（`:178`）と、ツール引数の判定 `tests/integration/tool_args.py:65` も直接呼ぶ。どちらも `api_base` は渡さない
+3. 直接の `litellm.get_model_info`: `agent/dak_agent/mode_manager.py:190`（コンテキスト窓の解決。`agent/dak_agent/harness.py:708` が使う）
 4. モデル名の正規化: `agent/dak_agent/config.py:155-159`（裸の `gemini-…` に `gemini/` を付け、Vertex ではなく API キーの AI Studio に向ける）
 
-`api_base` / `base_url` を LiteLlm や litellm に渡すコードは無い。エンドポイントは運用者の環境変数（`OLLAMA_API_BASE`、`OPENAI_API_BASE`。`docker-compose.yml:22`、`docker-compose.llamacpp.yml:22`、`docker-compose.cloud-llm.yml:38`）だけで決まる。呼び出し元が影響できるのはモデル名（`dak:model`）だけで、運用者の許可リスト `DAK_ALLOWED_MODELS` にあるものに限られ、未設定なら誰も選べない（`agent/dak_agent/call_config.py:49-52,229-244`）。
+本番経路（`agent.py`・`adaptive_agent.py`・`meta_llm.py` と、`LiteLlm` を組み立てる `harness.py` の `lite_llm_for`）に、`api_base` / `base_url` を LiteLlm や litellm に渡すコードは無く、エンドポイントは運用者の環境変数（`OLLAMA_API_BASE`、`OPENAI_API_BASE`。`docker-compose.yml:22`、`docker-compose.llamacpp.yml:22`、`docker-compose.cloud-llm.yml:38`）だけで決まる。手動の計測スクリプトだけは CLI の `--api-base` を `LiteLlm` に渡して送信先を指せる（`agent/scripts/measure_prompt_cache.py:71-72,92,96`。スタンドインのサーバで動作を確かめるための引数）が、値を渡すのは手元で回す人で、API の呼び出し元ではない。範囲の確認: `grep -rn "api_base\|base_url" agent/dak_agent agent/scripts tests/integration/test_smoke_real_llm.py tests/integration/tool_args.py` で、LiteLlm・litellm に渡している当たりは計測スクリプトだけ（ほかの当たりは httpx のクライアントや URL の組み立てで、litellm には渡らない）。呼び出し元が影響できるのはモデル名（`dak:model`）だけで、運用者の許可リスト `DAK_ALLOWED_MODELS` にあるものに限られ、未設定なら誰も選べない（`agent/dak_agent/call_config.py:49-52,222-246`）。
 
 ## 2. 対象範囲: SDK とプロキシを分ける
 
@@ -69,19 +69,19 @@
 根拠:
 
 1. Bedrock にネイティブ経路が無く、`meta_llm` と `get_model_info` は ADK の `BaseLlm` の外にある。B をやっても litellm は残り、足すのは `anthropic` と `google-adk[openai]` の 2 依存で、供給元の面は減らず増える
-2. 今のロックは安全で、リスクは「将来の bump」に絞られる。今それを止めているのはロックのハッシュ固定と、ロックを変える PR が必ず人の確認で止まることで、移行の大きな変更を要しない。公開からの経過日数で止める策は今は無い（下の「緩和策」）ので、根拠には数えず、5 章の候補にする
+2. 今のロックは安全で、リスクは「将来の bump」に絞られる。今それを止めているのはロックのハッシュ固定と、ロックを変える PR をマージ判定（`security:lockfile` の項目）が人の確認に回して止めること（下の「ロックの固定」）で、移行の大きな変更を要しない。公開から一定期間経たない版を選ばない策は、各 `pyproject.toml` の `[tool.uv] exclude-newer` で入れた（下の「緩和策」）が、悪性版がその期間を超えて残る場合は防げないので、根拠の中心には数えない
 3. C は、各社の差の吸収を自前で持つコストが、得る安全性に見合わない。CHARTER の Multi-LLM 中立を保つ手段としても litellm の方が小さい
 
 ### 緩和策（A）と現状
 
 - **extras を使わない・`api_base` に呼び出し元の値を渡さない**: 現状で満たしている（1 章）。変えない
-- **公開直後の版を入れない（クールオフ）**: リポジトリには仕組みが**無い**。Dependabot の設定（`.github/dependabot.yml`）を置いていないので `cooldown` も無く、Dependabot の PR も来ない（`docs/maintenance/README.md:24`）。`maintenance/src/dak_maintenance/decide.py:40-68` のマージ判定は bump の大きさ・CI・リスク判定だけで、`risk.py` も公開からの経過日数を見ない。依存を上げる PR は人が作る（`docs/maintenance/README.md:28`）ので自動で新版が入る経路は無いが、上げるときに「公開から何日経つか」を確かめる決まりも書かれていない。開発者の手元でインストール時に経過日数を強制する道具は環境ごとに違い、リポジトリから確かめられないので、ここでは緩和策に数えない
-- **ロックの固定**: `uv.lock` のハッシュ固定で、悪性版が勝手に入ることは無い（`agent/Dockerfile:18,33`）。ロックを変える PR は、マージ判定でいつも [聞く] で止まる（`docs/maintenance/README.md:28`）
+- **公開直後の版を入れない（クールオフ）**: 各 `pyproject.toml` の `[tool.uv] exclude-newer`（期間の値の正本）で、lock を作り直すときに公開から期間が経っていない版を選ばない（`docs/maintenance/README.md` の「依存の変更（ロックファイル）」）。前は仕組みが無かった。待たずに入れる版は `exclude-newer-package` でそのパッケージだけ外す。Dependabot の設定は置いていないので `cooldown` は無く、Dependabot の PR も来ない（`docs/maintenance/README.md:24`）。`maintenance/src/dak_maintenance/decide.py:40-68` のマージ判定と `risk.py` は公開からの経過日数を見ない。依存を上げる PR は人が作る（`docs/maintenance/README.md:28`）。開発者の手元でのインストール時の強制は、この設定の外で、リポジトリから確かめられないので数えない
+- **ロックの固定**: `uv.lock` のハッシュ固定で、悪性版が勝手に入ることは無い。compose 用のイメージは `uv sync --locked` でロックとずれたらビルドが止まり（`agent/Dockerfile:18,33`）、Lambda 用のイメージはハッシュつきの requirements を pip が SHA-256 で照合して入れる（`agent/Dockerfile.lambda:21-22`）。ロックを変える PR を人の確認 [聞く] に回して止めるのは、マージ判定の `security:lockfile` の項目（`docs/maintenance/README.md:28`。判定の実装はこのリポジトリの外にあり、ここでは確かめていない）。`dak-maint triage` の `auto-merge` は判定の出力（標準出力の JSON と `GITHUB_OUTPUT`）にすぎず、それだけではマージしない（`maintenance/src/dak_maintenance/decide.py:56-62`、`maintenance/src/dak_maintenance/cli.py:152-171`）。`decide()` にロックを理由にした分岐は無い
 - **egress 制限（agent コンテナの送信先を既知のプロバイダだけにする）**: インシデントの送出先も止められるが、コンテナ実行基盤の変更で、この設計判断の範囲外
 
 ## 5. 次の作業（候補。まだ着手していない）
 
-- litellm を上げるときの確認手順を決める（公開からの経過日数、PyPI の Trusted Publishing / 署名の確認）。進めるなら: `docs/maintenance/README.md` と DAK スキル `agent/skills/dependency_maintenance/` に「経過日数の確認」を 1 項目足すところまで。triage の自動マージ判定に経過日数を足すかは、その作業の設計で決める（`dak-maint` は今は手で回すだけで、定期の自動マージは無いため）
+- litellm を上げるときの確認手順を決める（PyPI の Trusted Publishing / 署名の確認。公開からの経過日数は `exclude-newer` が見る）。進めるなら: `docs/maintenance/README.md` と DAK スキル `agent/skills/dependency_maintenance/` に確認を 1 項目足すところまで。triage の自動マージ判定に経過日数を足すかは、その作業の設計で決める（`dak-maint` は今は手で回すだけで、定期の自動マージは無いため）
 - `tests/integration` の litellm の扱い（agent と同じ版に揃える決まり）を書く。進めるなら: 依存の更新手順に 1 行足す
 - egress 制限。進めるなら: 実行基盤（compose / deploy）の変更として、許可するプロバイダの一覧づくりから
 - B の実験。進めるなら: 再評価の条件（下）が揃ってから、Gemini だけ `Gemini` に向ける小さな変更（`get_litellm_model_name` の同等性を確かめる）

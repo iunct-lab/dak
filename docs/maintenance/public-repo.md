@@ -13,13 +13,9 @@ PBI #822（要望 #821）。開発用のリポジトリを Private にし、公�
 
 `ops.config.json` の `publicSync`:
 
-| 設定 | ファイル | 理由 |
-|---|---|---|
-| `exclude` | `.claude/settings.json` | 開発者のローカルのエージェントの許可リスト（依存導入・テスト実行・compose 操作の包括的な承認）。公開側は PR を受けず、読者に勧める設定ではない（フェーズゲート #828 の指摘）。Private-only |
-| `exclude` | `.github/CODEOWNERS` | 保守者の GitHub アカウント名を公開側に載せない（フェーズゲート #828 の指摘）。公開側は PR を受けないので機能も使わない。`docs/CHARTER.md` のレビュー必須は Private 側だけで効く |
-| （対応済み） | `ops.config.json` の `projectUrl` | 非公開の Project の URL を追跡するファイルから外し、変数 `DAK_PROJECT_URL` から読む（#931、フェーズゲート #828 の指摘） |
-| `allowRefs` | `.claude/settings.json`・`.github/CODEOWNERS` | この表の 2 行が外したパスとその理由を書く（公開側の読者に外した理由を残す） |
-| `rewrite` | なし | 公開に出すツリーに `<private>` の名前は無い（dry-run の検査が通る）。`SECURITY.md` と Issue テンプレはキットの 1 式が入る |
+- `exclude`: 公開側に出さないファイル。何を・なぜ外したかは、追跡する文書に書かない（公開に出すツリーに入り、出さないものの説明を公開側に載せることになる）
+- `allowRefs`: 使わない（外したパスを文書が名指ししてよい、という例外を作らない）
+- `rewrite`: なし。`SECURITY.md` と Issue テンプレはキットの 1 式が入る
 
 ## 回し方
 
@@ -33,7 +29,7 @@ PBI #822（要望 #821）。開発用のリポジトリを Private にし、公�
 3. 初回（#830）は、空の `<public>` の main へ根のコミットを**直接 push する**（PR は出ない）。dry-run の `with tree <sha>` を確かめてから送る
 4. 2 回目からは `ops-kit public-sync` が `sync/<sha>` の PR を出すので、`<public>` の CI を見る。赤なら、その同期の PR を閉じてから Private で直して同期をやり直す（開いたままだと「sync PR #n is still open」で止まる）
 5. 同期の PR は `<public>` で **Rebase and merge** でマージする（次の同期が本文の `Private-Main:` で前回を見つけるため）
-6. `a document names a path the sync leaves out` で止まったら: 外したパスとその理由を書く行（上の表の `exclude` の行のような）は、そのパスを `publicSync.allowRefs` に足す。それ以外（公開側の読者がそのファイルを開くことを前提にした文）は文を直す。`allowRefs` はファイルを区別せず全文書に効く（足したパスは、どの文書が名指ししても止まらなくなる）ので、外した理由の記録に限る
+6. `a document names a path the sync leaves out` で止まったら: 文書から外したパスの名指しを消す。`publicSync.allowRefs` に足して通さない
 
 ## 公開側で動く workflow
 

@@ -28,3 +28,7 @@ packages = ["src/dak_maintenance"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+
+[tool.uv]
+required-version = ">=0.13.4"
+exclude-newer = "7 days"

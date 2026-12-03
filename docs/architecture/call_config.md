@@ -107,7 +107,7 @@
 
 最終応答（テキスト。ADK がツール呼び出しで最終応答を求めるときは下の `set_model_response` の引数）が `dak:output_schema` か `dak:inspection` に落ちたら、DAK はこのターンの利用者の入力・落ちた応答・検査のエラーを渡して、モデルに応答を作り直させる（ツールは渡さない）。通った応答を返す。1 回目で通れば作り直しの LLM 呼び出しは足さない。
 
-- ツールと `dak:output_schema` を一緒に使い、モデルがツールと構造化出力を同時に扱えない（Claude など）と、ADK は最終応答を `set_model_response` のツール呼び出しで返させる。DAK はその引数 `response` の中身を最終応答と同じように検査し、落ちたら作り直す（作り直しにツールは渡さない）。`set_model_response` 以外のツール呼び出しは最終応答ではないので検査しない
+- ツールと `dak:output_schema` を一緒に使い、モデルがツールと構造化出力を同時に扱えない（Claude など）と、ADK は最終応答を `set_model_response` のツール呼び出しで返させる。DAK はその引数 `response` の中身を最終応答と同じように検査し、落ちたら作り直す（作り直しにツールは渡さない）。`set_model_response` 以外のツール呼び出しは最終応答ではないので検査しない。`set_model_response` がほかのツール呼び出しと同じ応答にあっても検査する（ADK はその呼び出しを最終応答にする）。検査に落ちると応答ごと作り直しに差し替わるので、一緒にあったツール呼び出しは実行されない。DAK はそのツール名を `issues` の末尾の 1 件（`tool calls beside set_model_response were not run: <名前>`）として、作り直しのプロンプトと下の失敗の JSON に入れる。2 つ以上あれば検査を通らないものとして作り直す。ADK が `set_model_response` を足さない呼び出し（`dak:output_schema` が無い、モデルがツールと構造化出力を同時に扱える、など）では、同名のツールも普通のツール呼び出しで、検査しない
 - 試行は最初の応答を含めて最大 `max_llm_calls`（`dak:max_llm_calls` と運用者の `DAK_MAX_LLM_CALLS` の小さい方）、どちらも無ければ 3 回。ツールを使う呼び出しでは、ツールのループの LLM 呼び出しも同じ `max_llm_calls` に数えるので、試行を使い切る前に上限に達すると `inspection_failed` ではなく `turn_limit_exceeded`（下の「1 ターンの上限」）を返す
 - `dak:inspection` の検査は、応答を JSON として読んでから順にかけ、エラーをつなげる
   - `json_schema`: JSON Schema（`dak:output_schema` と同じ検証。構造化出力の指定はしない）

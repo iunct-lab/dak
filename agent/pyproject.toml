@@ -51,3 +51,7 @@ dev = [
     "pytest-asyncio>=1.4.0",
 ]
 
+
+[tool.uv]
+required-version = ">=0.13.4"
+exclude-newer = "7 days"
