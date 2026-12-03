@@ -22,8 +22,7 @@ def test_ops_config_has_the_kit_shape():
 def test_public_sync_targets_the_public_repository():
     sync = _config()["publicSync"]
 
-    assert set(sync) == {"target", "exclude", "allowRefs", "rewrite"}
-    assert set(sync["allowRefs"]) <= set(sync["exclude"])  # the kit rejects an allowed path that exclude does not leave out
+    assert set(sync) == {"target", "exclude", "rewrite"}  # no allowRefs: what is left out, and why, is not written in the public tree
     assert sync["target"] == "iunct-lab/dak"
     for rel in sync["rewrite"]:  # exclude is absent from the public tree, where this test also runs
         assert (ROOT / rel).exists(), rel

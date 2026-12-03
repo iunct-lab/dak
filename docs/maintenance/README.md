@@ -26,6 +26,8 @@
 ## 依存の変更（ロックファイル）
 
 - 機能の PBI では依存を足さない（`agent/uv.lock` など `*/uv.lock` を変えない）。足すなら依存の Task（`deps:`）として PBI の最初に切り出し、先にマージする。ロックファイルを変える PR はマージ判定でいつも [聞く] セキュリティで止まり、一緒に入れた機能の PR も止まるため。Dependabot は上の #822 でやめたので、依存の PR は手かバックログの作業で作る。
+- 公開から期間が経っていない版は、lock を作り直しても選ばれない。6 つの `pyproject.toml`（`agent/`・`mcp-server/`・`bff/`・`cli/`・`maintenance/`・`tests/integration/`）の `[tool.uv] exclude-newer` が期間を決める。期間の値は `pyproject.toml` が正本で、ここには写さない。置いてあることは `scripts/test_uv_policy.py` が見る。
+- 脆弱性の修正のように待たずに入れる版は、そのディレクトリの `pyproject.toml` の `[tool.uv] exclude-newer-package` に、そのパッケージだけを書いて外す（書式は `exclude-newer-package = { パッケージ名 = false }`）。そのうえで `uv lock --upgrade-package パッケージ名` で版を上げ、`uv.lock` に入った版を確かめる（外しただけでは、lock にある版がそのまま残る）。外した理由と、外しを消す目安（公開から期間が経った後）は、依存の更新の要望 Issue（`依存の更新: YYYY-MM`）に書く。外しを消し忘れると、そのパッケージだけ新しい版が無条件に入り続ける。出典: [uv の `exclude-newer-package`](https://docs.astral.sh/uv/reference/settings/#exclude-newer-package)。
 - `needs-human-review`（`dak-maint triage` が人のレビューに回す印。`maintenance/src/dak_maintenance/decide.py`）の付いた依存の PR は、`dak-maint triage` でその週のうちに処理する（マージする）か閉じる。開いたまま残さない。開いた PR が触るファイルとの重なりで、並列ガードが機能の PBI を後回しにするため。
 
 ## 初期セットアップ（一度だけ）

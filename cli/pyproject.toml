@@ -33,3 +33,7 @@ markers = [
     "integration: tests that require a running agent (set DAK_AGENT_URL)",
 ]
 
+
+[tool.uv]
+required-version = ">=0.13.4"
+exclude-newer = "7 days"

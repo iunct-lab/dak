@@ -237,7 +237,7 @@ PBI #17。外部のシステム（シェルスクリプト、CI、別のエー�
  "error": "model_not_allowed", "requested_model": "openai/not-allowed", "allowed_models": ["openai/fake-default"]}
 ```
 
-- 「モデルの最終テキスト」は、そのターンの**最後のモデルのイベントのテキストだけ**（途中でツール呼び出しと一緒に書いたテキストはつながない。`output_schema` の検査もツール呼び出しを含む応答を飛ばす、`adaptive_agent.py:568`）。`output` も同じ文字列にする
+- 「モデルの最終テキスト」は、そのターンの**最後のモデルのイベントのテキストだけ**（途中でツール呼び出しと一緒に書いたテキストはつながない。`output_schema` / `inspection` の検査は、ADK が `set_model_response` で最終応答を求めるときはその呼び出しを（ほかのツール呼び出しと一緒でも）検査し、ほかのツール呼び出しだけの応答は飛ばす。`_retry_on_inspection_failure`）。`output` も同じ文字列にする
 - それが JSON のオブジェクトで、`error` が上の表の種別のどれかなら、`status: "failed"`・exit 4。そのオブジェクトのキーをすべてトップレベルに置く（`error` の値は §2-b の `error` と同じになる）。§2-b のキー（`status`・`session_id`・`output`）と名前が重なるときは §2-b のキーを残す（今の種別のキーはどれも重ならない）
 - 表に無い種別の `error` を持つ JSON は、モデルの普通の応答として `succeeded`（`dak:output_schema` で呼び出し元が `error` という項目を定義することがあるため）。種別を足したときは、CLI の一覧にも足す
 - `dak:tools_error` がそのターンのイベントの `stateDelta` にあれば、`tools_error` として同じ値を入れる。`status` は変えない（失敗ではないため）

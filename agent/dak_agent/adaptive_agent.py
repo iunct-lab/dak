@@ -14,6 +14,7 @@ from google.adk.models.lite_llm import LiteLlm
 from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
 from google.adk.utils import instructions_utils
+from google.adk.utils._agent_mode import AgentMode
 from google.genai import types
 from pydantic import ConfigDict, Field, PrivateAttr
 import inspect
@@ -888,8 +889,9 @@ class AdaptiveAgent(LlmAgent):
     async def _retry_on_inspection_failure(
         self, llm_response: LlmResponse, callback_context: CallbackContext, call_settings: Dict[str, Any]
     ) -> Optional[LlmResponse]:
-        """Check a final reply (text, or the `set_model_response` call ADK asks
-        for when tools come with an output schema) against this call's
+        """Check a final reply (text, or the `set_model_response` call(s) ADK asks
+        for when tools come with an output schema, even beside other tool
+        calls) against this call's
         `dak:output_schema` and `dak:inspection`; regenerate a failing one
         with the errors attached, up to the turn's `max_llm_calls` attempts in
         all (else DEFAULT_INSPECTION_RETRIES). Returns None (nothing to check,
@@ -902,22 +904,31 @@ class AdaptiveAgent(LlmAgent):
             return None
         calls = [part.function_call for part in content.parts if getattr(part, "function_call", None)]
         # With tools, ADK ends a structured-output turn with a `set_model_response`
-        # call. For the dict schema DAK passes, ADK declares one parameter,
-        # `response`, holding the reply. Any other tool call is not a final reply.
-        set_call = calls[0] if len(calls) == 1 and calls[0].name == "set_model_response" else None
-        if calls and set_call is None:
+        # call, even one beside other tool calls. For the dict schema DAK passes,
+        # ADK declares one parameter, `response`, holding the reply. When ADK did
+        # not add that tool, a tool of the same name is an ordinary tool call.
+        set_calls = [c for c in calls if c.name == "set_model_response"]
+        if set_calls and not self._adk_offers_set_model_response(self._live_agent(callback_context)):
+            set_calls = []
+        if calls and not set_calls:  # other tool calls only: not a final reply
             return None
+        # A failing reply is replaced whole, so the tool calls beside it never run.
+        not_run = [c.name for c in calls if c.name != "set_model_response"]
         max_attempts = call_config.resolve_call_limits(call_settings).max_llm_calls or call_config.DEFAULT_INSPECTION_RETRIES
         response, attempt = llm_response, 1
         while True:
             parts = (response.content.parts if response.content else None) or []
-            if set_call is not None and response is llm_response:
-                text = json.dumps((set_call.args or {}).get("response"), ensure_ascii=False)
+            if set_calls and response is llm_response:
+                replies = [(c.args or {}).get("response") for c in set_calls]
+                text = json.dumps(replies[0] if len(replies) == 1 else replies, ensure_ascii=False)
             else:
                 text = "".join(part.text for part in parts if part.text and not part.thought)
             try:
-                # `{}` accepts any JSON value: without a schema, only parse.
-                parsed, issues = call_config.validate_call_output(schema if schema is not None else {}, text)
+                if len(set_calls) > 1 and response is llm_response:
+                    parsed, issues = None, [{"path": "", "message": "more than one set_model_response call"}]
+                else:
+                    # `{}` accepts any JSON value: without a schema, only parse.
+                    parsed, issues = call_config.validate_call_output(schema if schema is not None else {}, text)
                 if not issues and inspection is not None:
                     issues = await call_config.run_inspection(inspection, parsed)
             except Exception as e:  # fail closed: never let an unchecked reply through
@@ -925,9 +936,16 @@ class AdaptiveAgent(LlmAgent):
                 issues = [{"path": "", "message": f"validation error: {e}", "unavailable": True}]
             if not issues:
                 return None if response is llm_response else response
-            logger.info(f"Reply failed inspection (attempt {attempt}/{max_attempts}): {issues}")
+            unavailable = any(isinstance(i, Mapping) and i.get("unavailable") for i in issues)
+            # No issue text: a message (a `pattern` miss quotes the value) and a
+            # path (the reply's own keys) can both carry the reply's values.
+            logger.info(f"Reply failed inspection (attempt {attempt}/{max_attempts}): "
+                        f"{len(issues)} issue(s), unavailable={unavailable}")
+            if not_run:  # tell the regeneration and the caller
+                issues = issues + [{"path": "", "message": "tool calls beside set_model_response were not run: "
+                                                           + ", ".join(not_run)}]
             # A check that could not run (endpoint down, ...) is no reason to regenerate.
-            if attempt >= max_attempts or any(isinstance(i, Mapping) and i.get("unavailable") for i in issues):
+            if attempt >= max_attempts or unavailable:
                 break
             # The failed reply is replaced from here on (regenerated, or the
             # turn ends): its usage will be on no event.
@@ -948,6 +966,18 @@ class AdaptiveAgent(LlmAgent):
         failure = {"error": "inspection_failed" if inspection is not None else "output_schema_validation_failed",
                    "attempts": attempt, "issues": issues, "last_response": text}
         return LlmResponse(content=types.Content(role="model", parts=[types.Part(text=json.dumps(failure))]))
+
+    @staticmethod
+    def _adk_offers_set_model_response(agent) -> bool:
+        """Whether ADK gives this call's model the `set_model_response` tool: the
+        condition of `_OutputSchemaRequestProcessor.run_async` in google-adk 2.13.0
+        (`google/adk/flows/llm_flows/prompt/_schema.py`)."""
+        return bool(
+            agent.output_schema
+            and agent.tools
+            and not agent.canonical_model.capabilities.output_schema_and_tools
+            and getattr(agent, "mode", None) != AgentMode.TASK
+        )
 
     async def _regenerate_reply(
         self, callback_context: CallbackContext, schema: Optional[Dict[str, Any]], text: str, issues: list

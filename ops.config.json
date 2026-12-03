@@ -69,7 +69,6 @@
   "publicSync": {
     "target": "iunct-lab/dak",
     "exclude": [".claude/settings.json", ".github/CODEOWNERS"],
-    "allowRefs": [".claude/settings.json", ".github/CODEOWNERS"],
     "rewrite": []
   }
 }

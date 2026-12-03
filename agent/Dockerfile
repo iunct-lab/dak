@@ -15,7 +15,7 @@ RUN apt-get update && apt-get install -y \
 COPY pyproject.toml uv.lock ./
 
 # Install dependencies
-RUN uv sync --no-install-project
+RUN uv sync --locked --no-install-project
 
 # Copy agent definition
 COPY dak_agent ./dak_agent
@@ -30,7 +30,7 @@ COPY ssm_exec.py /app/ssm_exec.py
 RUN chmod +x /app/entrypoint.sh
 
 # Install project
-RUN uv sync
+RUN uv sync --locked
 
 # Expose port
 EXPOSE 8000
