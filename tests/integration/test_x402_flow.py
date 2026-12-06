@@ -1,4 +1,4 @@
-"""x402 on the real stack (PBI #416): 402 → Observation → the user approves the payment →
+"""x402 on the real stack: 402 → Observation → the user approves the payment →
 one signed resend → 200, against fake-x402 (the paid resource, its facilitator and the Solana
 RPC; compose/test/x402.yml). agent-x402's key is made when it starts. Nothing reaches a
 testnet or a public facilitator."""
@@ -62,7 +62,7 @@ def paid(fake_llm):
     agent = AgentClient(AGENT_X402_URL)
     session_id = agent.create_session()
     agent.run(session_id, "Get the premium data")
-    # fetch_url asks first (#728): approve it, and the 402 comes back as an Observation
+    # fetch_url asks first: approve it, and the 402 comes back as an Observation
     [fetch] = _pending(agent.user_id, session_id)
     assert fetch["tool_name"] == "fetch_url" and fetch["tool_args"]["url"] == PAID_URL
     _reply(fetch["id"], agent.user_id, session_id, mode="once")

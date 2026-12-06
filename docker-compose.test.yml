@@ -21,7 +21,7 @@ services:
 
   agent:
     environment:
-      # docker-compose.yml の開発用 API を切る（#729）
+      # docker-compose.yml の開発用 API を切る
       - DAK_DEV_API=
       - MODEL_NAME=openai/fake-default
       - OPENAI_API_BASE=http://fake-llm:8080/v1

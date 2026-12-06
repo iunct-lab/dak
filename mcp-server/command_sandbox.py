@@ -1,8 +1,8 @@
 """Run run_command inside anthropics/sandbox-runtime (srt) (docs/design/command-sandbox.md).
 
 This decides only *in what frame* an already-allowed command runs, never
-*whether* it may run (the agent's before_tool_callback, #16) and never parses
-the command (#109).
+*whether* it may run (the agent's before_tool_callback) and never parses
+the command.
 
 MCP_COMMAND_SANDBOX:
   off  (default) the command runs as before (`shell=True`).

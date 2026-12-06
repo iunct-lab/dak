@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   secrets:
-    # 鍵の値が履歴に入っていないかを全履歴で確かめる（#289）。ルールは .gitleaks.toml
+    # 鍵の値が履歴に入っていないかを全履歴で確かめる。ルールは .gitleaks.toml
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,7 +49,7 @@ jobs:
         run: uv run --no-project --with pytest pytest scripts -q
 
   license:
-    # 依存のライセンスを方針と照らす（PBI #344。docs/maintenance/license-policy.md）。一覧は成果物に残す
+    # 依存のライセンスを方針と照らす（docs/maintenance/license-policy.md）。一覧は成果物に残す
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

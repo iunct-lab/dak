@@ -84,7 +84,7 @@ class TestSandboxManager(unittest.TestCase):
         cmd = run.call_args.args[0]
         image = cmd.index(sandbox.SANDBOX_IMAGE)
         self.assertEqual(cmd[image - 1], "--runtime=runsc")
-        # runsc does not count guest threads against --pids-limit; the guest kernel enforces RLIMIT_NPROC (#565).
+        # runsc does not count guest threads against --pids-limit; the guest kernel enforces RLIMIT_NPROC.
         self.assertIn(f"--ulimit=nproc={sandbox.SANDBOX_PIDS_LIMIT}", cmd[:image])
 
     def test_unregistered_runtime_is_rejected(self):

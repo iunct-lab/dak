@@ -44,7 +44,7 @@ MODE_SWITCH_PATH = "tests/integration/artifacts/dak_cli_mode_switch_test.txt"
 
 @pytest.mark.skipif(not os.path.isdir(CLI_DIR), reason="cli directory not found")
 def test_cli_mode_switch_preserves_confirmation_requirement(fake_llm, tmp_path):
-    """PBI #21: the tools a mode switch rebuilds ask for confirmation the same
+    """The tools a mode switch rebuilds ask for confirmation the same
     way (agent's permission rules), so `dak-cli run` still asks before write_file."""
     written = os.path.join(REPO_ROOT, MODE_SWITCH_PATH)
     if os.path.exists(written):

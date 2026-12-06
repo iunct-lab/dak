@@ -1,4 +1,4 @@
-"""The minimal DAK call costs what a direct LLM call costs (PBI #139).
+"""The minimal DAK call costs what a direct LLM call costs.
 
 A call that sets only an instruction and an output schema, and selects no
 tools (`dak:tools: []`), must reach the LLM once, with no tool definitions,

@@ -35,6 +35,7 @@ from .harness import (
     make_new_context_tool,
     make_read_tool_output_tool,
 )
+from .mcp_files import FileUploadPlugin
 from .mcp_headers import session_key_header
 from .permission import DEFAULT_RULES, PermissionPlugin, load_rules
 from .skill_tools import ALL_WALLET_TOOL_NAMES, load_solana_wallet_tools
@@ -141,7 +142,9 @@ permission_plugin = PermissionPlugin(DEFAULT_RULES + load_rules(load_agent_confi
 app = App(
     name="dak_agent",
     root_agent=root_agent,
-    plugins=[permission_plugin] + (
+    # FileUploadPlugin after the permission check (a file is looked up only for an allowed call)
+    # and before ContextHarnessPlugin, which keeps a copy of the whole model request and cuts it.
+    plugins=[permission_plugin, FileUploadPlugin(mcp_url)] + (
         [ContextHarnessPlugin(harness_settings, formatted_model_name, peers_available=bool(a2a_sub_agents))]
         if use_harness else []),
     events_compaction_config=make_compaction_config(harness_settings, llm=model) if use_harness else None,

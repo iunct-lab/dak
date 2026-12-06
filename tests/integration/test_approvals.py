@@ -1,5 +1,5 @@
 """Pending approvals and questions answered through the agent's /approvals
-routes (PBI #100, docs/design/approval-queue.md).
+routes (docs/design/approval-queue.md).
 
 The approval is started from the BFF, the way a user would, with `planner`
 (DAK_PLANNER_REQUIRE_CONFIRMATION in compose/test/approvals.yml): an agent-side
@@ -146,8 +146,8 @@ def test_question_is_listed_and_answered(fake_llm):
 
 
 def test_question_with_a_confirmation_in_one_response_waits_only_for_the_confirmation(fake_llm):
-    """ask_question called in the same response as another tool does not wait
-    (#427): only the confirmation is listed, and answering it hands the model
+    """ask_question called in the same response as another tool does not wait:
+    only the confirmation is listed, and answering it hands the model
     both the confirmation's result and the ask_question error."""
     fake_llm.clear(ENFORCER_MODEL)
     fake_llm.script(ENFORCER_MODEL, [
@@ -237,7 +237,7 @@ def test_bff_pending_answered_by_dak_cli(fake_llm, tmp_path):
 def test_answering_one_of_two_parallel_approvals_answers_the_other(fake_llm):
     """Two run_command calls in one response both wait for approval. Answering
     one also answers the other (rejected with a reason), so its result reaches
-    the model instead of being dropped (#406)."""
+    the model instead of being dropped."""
     fake_llm.clear(MODEL)
     fake_llm.script(MODEL, [
         fake_llm.tool_calls(fake_llm.tool_call("run_command", command="echo first"),

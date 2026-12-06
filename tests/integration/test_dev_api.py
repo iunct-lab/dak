@@ -1,4 +1,4 @@
-"""The test stack's agent serves no development API (DAK_DEV_API is cleared in docker-compose.test.yml, #729)."""
+"""The test stack's agent serves no development API (DAK_DEV_API is cleared in docker-compose.test.yml)."""
 import httpx
 import pytest
 

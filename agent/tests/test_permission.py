@@ -547,3 +547,17 @@ def test_fetch_url_always_matches_only_the_same_url():
     assert decide("https://example.com/a") == "allow"
     assert decide("https://example.com/a?x=1") == "ask"
     assert decide("https://example.com/b") == "ask"
+
+
+def test_save_uploaded_file_is_confirmed_every_time_and_matched_by_its_path():
+    """The default MCP server's file-transfer tool writes a file: its path is what rules
+    match, and `always` is not remembered, so each attached file is sent on its own approval."""
+    first = {"path": "a.txt", "file": {"id": "file-1"}}
+    assert evaluate(DEFAULT_RULES, "default", "save_uploaded_file", first) == "ask"
+    state = {}
+    record_always_approval(state, "default", "save_uploaded_file", first)
+    for args in (first, {"path": "a.txt", "file": {"id": "file-2"}}, {"path": ".env", "file": {"id": "file-1"}}):
+        assert evaluate(DEFAULT_RULES, "default", "save_uploaded_file", args, always_approvals(state)) == "ask"
+    # An operator's path rule reaches it, as for write_file.
+    deny_env = DEFAULT_RULES + [Rule("default", "save_uploaded_file", "*.env", "deny")]
+    assert evaluate(deny_env, "default", "save_uploaded_file", {"path": ".env", "file": {"id": "file-1"}}) == "deny"

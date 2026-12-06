@@ -1,4 +1,4 @@
-"""SANDBOX_MODE=docker on a real Docker daemon (PBI #20, docs/design/session-sandbox.md).
+"""SANDBOX_MODE=docker on a real Docker daemon (docs/design/session-sandbox.md).
 
 Runs only with DAK_SANDBOX_DOCKER_TESTS=1, against the stack started with the
 opt-in socket override (and a short TTL for the reaper test):
@@ -26,14 +26,14 @@ from test_mcp_server import _initialize, _mcp_request, _parse_mcp_body
 
 pytestmark = pytest.mark.skipif(
     os.getenv("DAK_SANDBOX_DOCKER_TESTS") != "1",
-    reason="Run only on a stack where mounting the Docker socket is approved (#20): set DAK_SANDBOX_DOCKER_TESTS=1",
+    reason="Run only on a stack where mounting the Docker socket is approved: set DAK_SANDBOX_DOCKER_TESTS=1",
 )
 
 TTL_SECONDS = int(os.getenv("SANDBOX_TTL_SECONDS", "900"))
 
 
 def _call(session_key: str, tool: str, args: dict) -> str:
-    """Call one tool as the agent would for this session (X-DAK-Session-Key, #19)."""
+    """Call one tool as the agent would for this session (X-DAK-Session-Key)."""
     with httpx.Client() as client:
         headers = _initialize(client)
         headers["X-DAK-Session-Key"] = session_key
@@ -119,7 +119,7 @@ def test_resource_limits_are_applied():
     quota, limit, pids_max = cgroup.split("Stdout:\n", 1)[1].split()[:3]
     assert (quota, limit) == (str(int(cpus * 100000)), str(host_config["Memory"])), cgroup
     # gVisor's cgroupfs inside the sandbox shows pids.max as "max": the limit is on the host side of the
-    # sandbox (docs/design/execution-isolation-options.md, section 4, #565). PidsLimit above still holds.
+    # sandbox (docs/design/execution-isolation-options.md, section 4). PidsLimit above still holds.
     if not os.getenv("SANDBOX_RUNTIME"):
         assert pids_max == str(pids), cgroup
 
@@ -146,5 +146,5 @@ def test_container_uses_the_configured_runtime():
     pids = int(os.getenv("SANDBOX_PIDS_LIMIT", "128"))
 
     assert host_config["Runtime"] == runtime
-    # runsc does not count guest threads against --pids-limit, so a set runtime also gets RLIMIT_NPROC (#565).
+    # runsc does not count guest threads against --pids-limit, so a set runtime also gets RLIMIT_NPROC.
     assert {"Name": "nproc", "Soft": pids, "Hard": pids} in (host_config["Ulimits"] or [])

@@ -40,11 +40,11 @@ Parameters:
   MaxLlmCalls:
     Type: Number
     Default: 3
-    Description: Default DAK_MAX_LLM_CALLS per turn (#134).
+    Description: Default DAK_MAX_LLM_CALLS per turn.
   MaxOutputTokens:
     Type: Number
     Default: 8000
-    Description: Default DAK_MAX_OUTPUT_TOKENS per LLM call (#134).
+    Description: Default DAK_MAX_OUTPUT_TOKENS per LLM call.
   EnforcerMode:
     Type: String
     AllowedValues: ['true', 'false']

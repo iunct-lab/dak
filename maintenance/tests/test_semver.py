@@ -69,7 +69,7 @@ def test_combine_bump_empty_is_none():
 
 
 def test_uv_image_zero_minor_is_major():
-    # uv は 0.x の minor で破壊的変更を出す（0.13.0）。uv の画像だけ特例（#766）
+    # uv は 0.x の minor で破壊的変更を出す（0.13.0）。uv の画像だけ特例
     assert classify_update("0.12.24", "0.13.0", package="ghcr.io/astral-sh/uv") is BumpLevel.MAJOR
 
 

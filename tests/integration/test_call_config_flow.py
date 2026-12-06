@@ -44,7 +44,7 @@ def test_call_instruction_is_the_system_prompt_the_llm_receives(agent, fake_llm)
 
 def test_reply_not_matching_output_schema_returns_structured_failure(agent, fake_llm):
     fake_llm.clear(MODEL)
-    # A failing reply is regenerated (#140): 3 attempts by default, all invalid.
+    # A failing reply is regenerated: 3 attempts by default, all invalid.
     fake_llm.script(MODEL, [fake_llm.text('{"note": "missing date"}')] * 3)
 
     events = _run(agent, agent.create_session(), "when?", {"dak:output_schema": DATE_SCHEMA})
@@ -275,7 +275,7 @@ def test_inspection_fails_after_retry_limit(agent, fake_llm):
 
 
 def test_max_llm_calls_stops_exactly_at_limit(agent, fake_llm):
-    """PBI #134: a model that never stops calling tools is called exactly
+    """A model that never stops calling tools is called exactly
     `dak:max_llm_calls` times; the turn ends with the structured reason."""
     fake_llm.clear(MODEL)
     fake_llm.script(MODEL, [fake_llm.tool_call("list_skills")] * 10)

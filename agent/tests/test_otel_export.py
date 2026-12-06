@@ -181,3 +181,27 @@ def test_content_opt_in(otlp_sink):
     values = [v for s in otlp_sink.spans for v in s["attributes"].values()]
     for marker in ("MARKER-PROMPT", "MARKER-REPLY"):  # the model call's prompt and reply (gen_ai.input/output.messages)
         assert [v for v in values if marker in v], marker
+
+
+_LANGFUSE_KEYS = {"LANGFUSE_PUBLIC_KEY": "pk-lf-dummy", "LANGFUSE_SECRET_KEY": "sk-lf-dummy"}
+
+
+def test_langfuse_llm_span(otlp_sink, langfuse_sink):
+    """With Langfuse keys, each model call is its own OpenInference LLM span carrying the prompt and the reply,
+    under ADK's v2 telemetry too (which has no `call_llm` span of its own)."""
+    _run_tool(otlp_sink, LANGFUSE_BASE_URL=langfuse_sink.url, **_LANGFUSE_KEYS)
+
+    def has(span, marker):
+        return any(marker in v for v in span["attributes"].values())
+
+    llm = [s for s in langfuse_sink.spans if s["attributes"].get("openinference.span.kind") == "LLM"]
+    assert len(llm) == 2, [s["name"] for s in langfuse_sink.spans]  # one per model call: the tool call, then the reply
+    assert all(has(s, "MARKER-PROMPT") for s in llm)
+    assert [has(s, "MARKER-REPLY") for s in llm].count(True) == 1
+    # OpenInference replaces ADK's `invoke_agent` span with its own `agent_run`; if one does get through
+    # (as with a version that does not know v2), the model call's content must not be on it.
+    for s in langfuse_sink.spans:
+        if s["name"].startswith("invoke_agent"):
+            assert not has(s, "MARKER-PROMPT") and not has(s, "MARKER-REPLY"), s["name"]
+    # One tracer provider, so the same spans (content included) reach the OTLP endpoint too.
+    assert len([s for s in otlp_sink.spans if s["attributes"].get("openinference.span.kind") == "LLM"]) == 2

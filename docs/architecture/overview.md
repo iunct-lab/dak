@@ -56,7 +56,7 @@ Never logged: the prompt or any body, session state / `state_delta`, tool argume
 
 ### Matching with tool calls
 
-The ADK run and its tool calls are children of the request's trace, so the `trace_id` of a `request` line is the `trace_id` of the agent's `tool_call name=... trace_id=...` lines (`agent/dak_agent/permission.py`) and of the mcp-server's `tool_call` lines (#634, format in `mcp-server/README.md`). To follow one request:
+The ADK run and its tool calls are children of the request's trace, so the `trace_id` of a `request` line is the `trace_id` of the agent's `tool_call name=... trace_id=...` lines (`agent/dak_agent/permission.py`) and of the mcp-server's `tool_call` lines (format in `mcp-server/README.md`). To follow one request:
 
 ```bash
 docker compose logs agent mcp-server | grep 'trace_id=<id>'

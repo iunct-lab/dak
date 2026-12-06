@@ -1,5 +1,5 @@
 #!/bin/sh
-# Security check before push / PR (#291). Skills call this one command.
+# Security check before push / PR. Skills call this one command.
 #
 #   scripts/security/check.sh                      # staged changes (default)
 #   scripts/security/check.sh --range main..HEAD   # a range of commits

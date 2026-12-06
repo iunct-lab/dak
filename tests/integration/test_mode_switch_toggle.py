@@ -1,4 +1,4 @@
-"""DISABLE_MODE_SWITCHING (#221): after a `switch_mode` call the Meta-Agent
+"""DISABLE_MODE_SWITCHING: after a `switch_mode` call the Meta-Agent
 (mode_manager) makes one more model call, but only when switching is on.
 
 The count is read from the fake LLM's request log. The Meta-Agent reads the same

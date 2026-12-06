@@ -1,4 +1,4 @@
-"""Mode switching on vs off on a real model (PBI #92, Task #222).
+"""Mode switching on vs off on a real model.
 
 The same four-turn script goes to the same `agent` service twice: once started with
 DISABLE_MODE_SWITCHING=false and once with =true (docker-compose.local-llm.yml passes

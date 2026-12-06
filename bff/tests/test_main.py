@@ -187,7 +187,7 @@ def test_unreachable_agent_is_shown_as_error():
     assert 'class="chat-message error"' in response.text
 
 
-# --- user-supplied strings are escaped, no body in the log, no third-party script (#933) ---
+# --- user-supplied strings are escaped, no body in the log, no third-party script ---
 
 SCRIPT = "<script>alert(1)</script>"
 

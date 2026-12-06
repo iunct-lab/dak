@@ -1,0 +1,65 @@
+services:
+  # tests/integration/test_mcp_file_uploads.py: an mcp-server that advertises the file
+  # transfer extension io.modelcontextprotocol/files, an agent on it, and an agent on it over the
+  # pre-2026 MCP session. The default mcp-server and agent do not advertise or use the extension.
+  # No image is built here: the three services run the images the default `mcp-server` and `agent`
+  # services build (compose names them <project>-<service>) and differ in environment only. Each
+  # image built from ./agent is unpacked on its own, and the CI runner's disk does not hold more.
+  mcp-server-files:
+    image: ${COMPOSE_PROJECT_NAME}-mcp-server
+    pull_policy: never
+    environment:
+      - MCP_FILES_MAX_INLINE_BYTES=1048576
+      # The agents reach it by this service name (the default list allows mcp-server only).
+      - MCP_ALLOWED_HOSTS=mcp-server-files:*
+    healthcheck:
+      # GET /mcp answers 4xx without a proper MCP handshake; any HTTP response means the server is up
+      test: ["CMD", "python", "-c", "import urllib.request, urllib.error\ntry:\n    urllib.request.urlopen('http://localhost:8000/mcp')\nexcept urllib.error.HTTPError:\n    pass"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 10s
+
+  agent-mcp-files:
+    image: ${COMPOSE_PROJECT_NAME}-agent
+    pull_policy: never
+    ports:
+      - "127.0.0.1:8022:8000"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - DATABASE_URL=postgresql://username:${POSTGRES_PASSWORD}@postgres:5432/postgres
+      - SESSION_SERVICE_URI=postgresql+asyncpg://username:${POSTGRES_PASSWORD}@postgres:5432/postgres
+      - MCP_SERVER_URL=http://mcp-server-files:8000/mcp
+      - MODEL_NAME=openai/fake-mcp-files
+      - OPENAI_API_BASE=http://fake-llm:8080/v1
+      - OPENAI_API_KEY=dummy
+    depends_on:
+      postgres: {condition: service_started}
+      fake-llm: {condition: service_started}
+      mcp-server-files: {condition: service_healthy}
+    healthcheck: &agent-healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/list-apps')"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 20s
+
+  agent-legacy-mcp-files:
+    image: ${COMPOSE_PROJECT_NAME}-agent
+    pull_policy: never
+    ports:
+      - "127.0.0.1:8023:8000"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - DATABASE_URL=postgresql://username:${POSTGRES_PASSWORD}@postgres:5432/postgres
+      - SESSION_SERVICE_URI=postgresql+asyncpg://username:${POSTGRES_PASSWORD}@postgres:5432/postgres
+      - MCP_SERVER_URL=http://mcp-server-files:8000/mcp
+      - MODEL_NAME=openai/fake-mcp-files-legacy
+      - OPENAI_API_BASE=http://fake-llm:8080/v1
+      - OPENAI_API_KEY=dummy
+      - ADK_ENABLE_MCP_MODERN_PROTOCOL=0
+    depends_on:
+      postgres: {condition: service_started}
+      fake-llm: {condition: service_started}
+      mcp-server-files: {condition: service_healthy}
+    healthcheck: *agent-healthcheck

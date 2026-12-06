@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import binascii
 import contextlib
 import io
 import logging
@@ -9,11 +11,13 @@ import subprocess
 import glob
 import tarfile
 import tempfile
-from typing import Annotated
+from typing import Annotated, Any
 from mcp.server.context import CallNext, HandlerResult, ServerMiddleware, ServerRequestContext
+from mcp.server.extension import Extension
 from mcp.server.mcpserver import AcceptedElicitation, Context, Elicit, ElicitationResult, MCPServer, Resolve
-from mcp.server.transport_security import TransportSecuritySettings
-from pydantic import BaseModel
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE, TransportSecuritySettings
+from pydantic import BaseModel, Field, ValidationError, WithJsonSchema
 from starlette.applications import Starlette
 from starlette.routing import Mount
 import uvicorn
@@ -46,7 +50,7 @@ def _transport_security() -> TransportSecuritySettings:
 # Initialize the MCPServer (mcp 2.x); json_response / transport_security are passed to streamable_http_app()
 
 
-# One stderr line per tools/call: tool name, session key, trace ID, outcome (#630).
+# One stderr line per tools/call: tool name, session key, trace ID, outcome.
 # Arguments and results are never logged (they can carry secrets or personal data).
 tool_call_log = logging.getLogger("dak.mcp.tool_call")
 tool_call_log.setLevel(logging.INFO)
@@ -89,7 +93,7 @@ class ToolCallLogMiddleware(ServerMiddleware):
 
 
 # The tools. create_app() registers them on a new MCPServer per app: the SDK keeps one
-# session manager per server, and its run() can start only once (#324).
+# session manager per server, and its run() can start only once.
 _TOOLS = []
 
 
@@ -166,7 +170,7 @@ check_socket_exposure(_sandbox.mode, os.path.exists("/.dockerenv"), os.path.exis
 
 
 def _session(ctx: Context | None) -> tuple[str, dict]:
-    """The caller's session key (the agent's X-DAK-Session-Key, #19) and its environment."""
+    """The caller's session key (the agent's X-DAK-Session-Key) and its environment."""
     request = ctx.request_context.request if ctx is not None else None
     key = request.headers.get("x-dak-session-key", "default") if request is not None else "default"
     return key, _sandbox.ensure_session(key)
@@ -226,6 +230,19 @@ def _write_text(ctx: Context | None, path: str, content: str) -> None:
         os.makedirs(os.path.dirname(target), exist_ok=True)
     with open(target, "w", encoding="utf-8") as f:
         f.write(content)
+
+
+def _write_bytes(ctx: Context | None, path: str, data: bytes) -> None:
+    """_write_text for bytes: the same containment, nothing decoded or translated."""
+    if _sandbox.mode == "docker":
+        script = 'mkdir -p -- "$(dirname -- "$1")" && cat > "$1"'
+        _docker_exec(ctx, ["sh", "-c", script, "sh", _docker_path(path)], input=data, text=False)
+        return
+    target = _session_path(ctx, path)
+    if os.path.dirname(target):
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(target, "wb") as f:
+        f.write(data)
 
 
 def _list_dir(ctx: Context | None, path: str) -> list[str]:
@@ -625,7 +642,7 @@ async def load_memory(scope: str = "") -> str:
         return f"Error loading memory: {e}"
 
 
-# Experimental (#327, PBI #326): ask for confirmation with MRTR (SEP-2322). Registered only
+# Experimental: ask for confirmation with MRTR (SEP-2322). Registered only
 # when MCP_EXPERIMENTAL_MRTR=true. The SDK returns `input_required` to a 2026-07-28 client
 # and sends `elicitation/create` mid-call on an older session.
 class ConfirmAnswer(BaseModel):
@@ -665,6 +682,116 @@ def confirm_probe(path: str, answer: Annotated[ElicitationResult[ConfirmAnswer],
     return f"Executed: wrote {path}"
 
 
+# The file transfer extension io.modelcontextprotocol/files: an experimental draft, off unless
+# MCP_FILES_MAX_INLINE_BYTES is positive (docs/design/mcp-2026-07-28.md). Inline transfer
+# only: the draft's out-of-band `upload` and downloads are not implemented.
+FILES_EXTENSION = "io.modelcontextprotocol/files"
+
+
+def _files_limits() -> tuple[int, int]:
+    """(maxInlineBytes, x-mcp-file maxSize) from the environment; (0, 0) = the extension is off.
+
+    0 means off, as an absent or 0 `maxInlineBytes` does in the draft. MCP_FILES_MAX_SIZE, the
+    limit per file, defaults to MCP_FILES_MAX_INLINE_BYTES and changes nothing on its own."""
+    if os.getenv("MCP_FILES_MAX_INLINE_BYTES", "").strip() in ("", "0"):
+        return 0, 0
+    max_inline = _env_int("MCP_FILES_MAX_INLINE_BYTES", 0)
+    return max_inline, _env_int("MCP_FILES_MAX_SIZE", max_inline) if max_inline else 0
+
+
+def _max_request_body(max_inline: int) -> int:
+    """The request body limit: the SDK's default, raised so a file of maxInlineBytes fits as base64."""
+    return max(DEFAULT_MAX_REQUEST_BODY_SIZE, 4 * ((max_inline + 2) // 3) + 64 * 1024)
+
+
+class FilesExtension(Extension):
+    identifier = FILES_EXTENSION
+
+    def __init__(self, max_inline_bytes: int):
+        self._max_inline_bytes = max_inline_bytes
+
+    def settings(self) -> dict:
+        return {"maxInlineBytes": self._max_inline_bytes}
+
+
+class FileInput(BaseModel):
+    """The draft's FileInput. `data` is the base64 of the file's bytes (inline transfer)."""
+    id: str = Field(min_length=1, max_length=128)
+    name: str | None = None
+    mimeType: str
+    size: int = Field(ge=0, strict=True)
+    data: str | None = Field(default=None, strict=True)
+
+
+def _decode_upload(raw: dict, max_inline: int, max_size: int) -> bytes:
+    """The bytes of an inline FileInput; ToolError (isError, nothing written) if it cannot be accepted.
+
+    The messages name fields, sizes and limits only, never the data: pydantic's own message
+    quotes the input, and with it a piece of `data`."""
+    try:
+        file = FileInput.model_validate(raw)
+    except ValidationError as e:
+        problems = "; ".join(f"file.{'.'.join(str(p) for p in err['loc'])}: {err['type']}" for err in e.errors())
+        raise ToolError(f"`file` is not a FileInput ({problems})") from None
+    if file.data is None:
+        if file.size == 0:
+            return b""  # the draft's empty file: size 0 and no data
+        raise ToolError("this server accepts files inline only: send the file's bytes as base64 in `data`")
+    limit = min(max_inline, max_size)
+    which = "maxInlineBytes" if max_inline <= max_size else "maxSize"
+    try:
+        data = base64.b64decode(file.data, validate=True)
+    except (binascii.Error, ValueError):
+        raise ToolError("`data` is not valid base64") from None
+    if len(data) > limit:
+        raise ToolError(f"the file is {len(data)} bytes, larger than {which} ({limit} bytes)")
+    if len(data) != file.size:
+        raise ToolError(f"`size` is {file.size} but `data` decodes to {len(data)} bytes")
+    return data
+
+
+def _upload_tool(max_inline: int, max_size: int):
+    """`save_uploaded_file` for these limits. `file` carries `x-mcp-file` on its own object schema."""
+    schema = {
+        "type": "object",
+        "x-mcp-file": {"maxSize": max_size},
+        "properties": {
+            "id": {"type": "string", "minLength": 1, "maxLength": 128},
+            "name": {"type": "string"},
+            "mimeType": {"type": "string"},
+            "size": {"type": "integer", "minimum": 0},
+            "data": {"type": "string"},
+        },
+        "required": ["id", "mimeType", "size"],
+    }
+
+    # Both arguments are declared loosely (anything, or nothing) and checked here: the SDK's own
+    # validation error quotes its input, and with it a piece of `data` — for a FileInput that does
+    # not fit, and for a call without `path` (the input it quotes is then all the arguments).
+    # The price: the listed schema does not say that the two are required.
+    async def save_uploaded_file(path: Annotated[Any, WithJsonSchema({"type": "string"})] = None,
+                                 file: Annotated[Any, WithJsonSchema(schema)] = None,
+                                 ctx: Context | None = None) -> str:
+        """
+        Experimental: save an attached file to the workspace without its content passing through the model.
+        Args:
+            path: Required. Where to write the file (as for write_file). Overwrites existing content.
+            file: Required. The attached file. The client fills it in from the attachment's id.
+        """
+        if not isinstance(path, str) or not path:
+            raise ToolError("`path` is required and must be a string")
+        if not isinstance(file, dict):
+            raise ToolError("`file` is required and must be a FileInput object")
+        data = _decode_upload(file, max_inline, max_size)
+        try:
+            _write_bytes(ctx, path, data)
+        except (ValueError, OSError) as e:
+            raise ToolError(f"Error writing file: {e}") from None
+        return f"Successfully wrote {len(data)} bytes to {path}"
+
+    return save_uploaded_file
+
+
 @contextlib.asynccontextmanager
 async def lifespan(app: Starlette, server: MCPServer):
     # Switch to the projects directory to ensure tools operate on the user's workspace
@@ -700,15 +827,20 @@ async def lifespan(app: Starlette, server: MCPServer):
         _sandbox.destroy_all()
 
 def create_app() -> Starlette:
-    """A new MCPServer with the tools, mounted on a Starlette app. Two apps share no MCP state (#324)."""
-    server = MCPServer("dak-agent-mcp", middleware=[ToolCallLogMiddleware()])
+    """A new MCPServer with the tools, mounted on a Starlette app. Two apps share no MCP state."""
+    max_inline, max_size = _files_limits()
+    server = MCPServer("dak-agent-mcp", middleware=[ToolCallLogMiddleware()],
+                       extensions=[FilesExtension(max_inline)] if max_inline else [])
     for fn in _TOOLS:
         server.add_tool(fn)
     if os.getenv("MCP_EXPERIMENTAL_MRTR") == "true":
         server.add_tool(confirm_probe)
+    if max_inline:
+        server.add_tool(_upload_tool(max_inline, max_size))
     return Starlette(
         routes=[
-            Mount("/", app=server.streamable_http_app(json_response=True, transport_security=_transport_security())),
+            Mount("/", app=server.streamable_http_app(json_response=True, transport_security=_transport_security(),
+                                                      max_request_body_size=_max_request_body(max_inline))),
         ],
         lifespan=lambda app: lifespan(app, server),
     )

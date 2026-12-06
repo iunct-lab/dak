@@ -63,7 +63,7 @@ def test_fake_llm_requests_returns_the_log(fake_llm):
     assert tool_names(fake_llm.requests(MODEL)[-1]) == ["dummy_tool"]
 
 
-# --- Anthropic /v1/messages and the thinking-resend rule (#765) ---
+# --- Anthropic /v1/messages and the thinking-resend rule ---
 
 CLAUDE = "fake-thinking-rule"
 SIGNED = {"role": "assistant", "content": [

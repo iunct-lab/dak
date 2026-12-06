@@ -156,7 +156,7 @@ Get agent capabilities.
 | `LANGFUSE_SECRET_KEY` | No | - | Langfuse secret key for monitoring |
 | `LANGFUSE_BASE_URL` | No | `https://cloud.langfuse.com` | Langfuse API endpoint |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | No | - | OTLP/HTTP endpoint the GenAI spans are sent to (any OTel backend). Unset = nothing is sent |
-| `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` | No | - | `SPAN_ONLY` puts the prompts and replies (`gen_ai.input.messages` / `gen_ai.output.messages`) and the tool call's arguments and result (`gen_ai.tool.call.arguments` / `gen_ai.tool.call.result`) on the spans. Unset = no content |
+| `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` | No | - | `SPAN_ONLY` puts the prompts and replies (`gen_ai.input.messages` / `gen_ai.output.messages`) and the tool call's arguments and result (`gen_ai.tool.call.arguments` / `gen_ai.tool.call.result`) on the spans. Unset = no content (without Langfuse keys; see "With Langfuse" below) |
 | `AGENT_CARD_SIGNING_KEY_FILE` | No | - | Path of the PEM private key (EC P-256) the Agent Card is signed with. Unset = not signed |
 | `AGENT_CARD_SIGNING_KID` | No | `AGENT_NAME` | `kid` of the card's signature |
 
@@ -164,7 +164,7 @@ Get agent capabilities.
 
 ### Tracing (OpenTelemetry)
 
-LLM calls and tool executions are traced as spans of the OpenTelemetry GenAI conventions (`gen_ai.operation.name` = `invoke_agent` / `chat` or `generate_content` / `execute_tool`, `gen_ai.request.model`, `gen_ai.tool.name`). A tool call's span shares its trace ID with the MCP server's log line.
+LLM calls and tool executions are traced as spans of the OpenTelemetry GenAI conventions (`gen_ai.operation.name` = `invoke_agent` / `chat` or `generate_content` / `execute_tool`, `gen_ai.request.model`, `gen_ai.tool.name`). A tool call's span shares its trace ID with the MCP server's log line. With Langfuse keys set, the span names and the content on them differ: see "With Langfuse" below.
 
 **Any OTLP backend** (Phoenix, an OTel Collector, Jaeger, ...): set the standard OTel variables; nothing DAK-specific.
 
@@ -175,9 +175,9 @@ OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 
 The same endpoint also receives the agent's metrics and logs (`/v1/metrics`, `/v1/logs`), as the standard OTel variables define. Without `OTEL_EXPORTER_OTLP_ENDPOINT` nothing is sent. An endpoint that cannot be reached does not fail a run.
 
-**Message content is off by default.** Prompts, replies, tool arguments and tool results are not put on the spans. `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY` makes google-adk put the prompts and replies on the model-call spans (`gen_ai.input.messages` / `gen_ai.output.messages`) and the tool call's arguments and result on the `execute_tool` span (`gen_ai.tool.call.arguments` / `gen_ai.tool.call.result`). google-adk redacts credentials inside a tool result but sends everything else as it is, so opt in only for a backend you trust. Since google-adk 2.13 this is all done by google-adk itself; before, DAK added only the arguments.
+**Message content is off by default** (without Langfuse keys; with them, see "With Langfuse" below). Prompts, replies, tool arguments and tool results are not put on the spans. `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY` makes google-adk put the prompts and replies on the model-call spans (`gen_ai.input.messages` / `gen_ai.output.messages`) and the tool call's arguments and result on the `execute_tool` span (`gen_ai.tool.call.arguments` / `gen_ai.tool.call.result`). google-adk redacts credentials inside a tool result but sends everything else as it is, so opt in only for a backend you trust. Since google-adk 2.13 this is all done by google-adk itself; before, DAK added only the arguments.
 
-**With Langfuse** ([langfuse.com](https://langfuse.com)): set the keys below and the same spans also reach `<LANGFUSE_BASE_URL>/api/public/otel`, in addition to the OTLP endpoint if you set one. Both share one tracer provider, so the content setting applies to both: with Langfuse keys set, Langfuse's own view (OpenInference attributes, with prompts and replies) is kept as it was.
+**With Langfuse** ([langfuse.com](https://langfuse.com)): set the keys below and the spans also reach `<LANGFUSE_BASE_URL>/api/public/otel`, in addition to the OTLP endpoint if you set one. With the keys set, the spans take the OpenInference shape that Langfuse reads: a run is `invocation` → `agent_run` → one `call_llm` span per model call, with `execute_tool` spans for the tools. Each `call_llm` span carries that call's prompt and reply (`llm.input_messages.*` / `llm.output_messages.*`), `invocation` carries the run's input and output, `agent_run` its output, and `execute_tool` carries the tool's arguments and result. google-adk's own `invoke_agent` span is not sent; the `call_llm` and `execute_tool` spans keep their `gen_ai.*` attributes. Both destinations share one tracer provider, so with Langfuse keys set these spans — prompts and replies included, whatever the content setting above — reach the OTLP endpoint too. The OpenInference attributes are written as they are: the credential redaction google-adk applies to its own `gen_ai.tool.call.result` does not cover them, so set the keys only when you trust both destinations with that content.
 
 1. Create a free account at [cloud.langfuse.com](https://cloud.langfuse.com)
 2. Get your public and secret keys from project settings

@@ -1,4 +1,4 @@
-"""Make the Agent Card signing key pair for the fake-LLM stack (PBI #638).
+"""Make the Agent Card signing key pair for the fake-LLM stack.
 
 Run by the `card-keygen` service in compose/test/a2a.yml when the stack
 comes up: writes `card-signing.pem` (EC P-256, PKCS8, unencrypted) and

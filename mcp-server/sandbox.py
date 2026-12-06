@@ -1,7 +1,7 @@
 """Per-session disposable isolation for the MCP tools (docs/design/session-sandbox.md).
 
 SandboxManager decides *where* an already-allowed tool call runs, never
-*whether* it may run (that is the agent's before_tool_callback, #16).
+*whether* it may run (that is the agent's before_tool_callback).
 
 SANDBOX_MODE:
   off     (default) no isolation; tools keep using the shared /projects.
@@ -12,7 +12,7 @@ SANDBOX_MODE:
           driven through the docker CLI. SANDBOX_RUNTIME picks the container
           runtime (e.g. runsc for gVisor); it must be registered in the host's
           Docker, and it also sets --ulimit nproc (runsc does not count guest
-          threads against --pids-limit, #565).
+          threads against --pids-limit).
 """
 import hashlib
 import json
@@ -102,7 +102,7 @@ class SandboxManager:
             ]
             if self._runtime:
                 # runsc does not count guest threads against --pids-limit; its guest kernel enforces
-                # RLIMIT_NPROC per sandbox. Not for the default runc, where it counts per host user (#565).
+                # RLIMIT_NPROC per sandbox. Not for the default runc, where it counts per host user.
                 cmd += [f"--ulimit=nproc={SANDBOX_PIDS_LIMIT}", f"--runtime={self._runtime}"]
             cmd += [SANDBOX_IMAGE, "sleep", "infinity"]
             # A create that finished after an earlier `docker run` timed out leaves this name behind.

@@ -42,7 +42,7 @@ Action = Literal["allow", "ask", "deny"]
 _SEVERITY = {"allow": 0, "ask": 1, "deny": 2}
 
 # Tools whose `path` argument is what a rule's pattern is matched against.
-_PATH_TOOLS = {"read_file", "write_file", "edit_file", "list_files", "search_files", "grep"}
+_PATH_TOOLS = {"read_file", "write_file", "edit_file", "list_files", "search_files", "grep", "save_uploaded_file"}
 
 _SEPARATORS = {"&&", "||", ";", "|", "&"}
 
@@ -167,7 +167,9 @@ def always_approvals(state: Mapping[str, Any]) -> set:
 
 # Tools whose `always` answer is not remembered: every call is confirmed. pay_x402's
 # subject is "", so remembering it would approve every later payment (#416).
-_NO_ALWAYS_TOOLS = {"pay_x402"}
+# save_uploaded_file's subject is its path: remembering it would send any later
+# attached file to that path unasked.
+_NO_ALWAYS_TOOLS = {"pay_x402", "save_uploaded_file"}
 
 
 def record_always_approval(state: MutableMapping[str, Any], source: str, tool_name: str, args: Mapping[str, Any]) -> None:
@@ -301,7 +303,8 @@ class PermissionPlugin(BasePlugin):
                 "observation": "denied_by_policy",
                 "tool": tool.name,
                 "reason": (f"'{tool.name}' is not available in Plan mode (only {plan_mode.PLAN_FILE_GLOB} may be"
-                           " written; run_command and save_memory are denied) until plan_exit is approved."
+                           " written, with write_file or edit_file; run_command, save_memory and"
+                           " save_uploaded_file are denied) until plan_exit is approved."
                            if plan_action == "deny" else f"'{tool.name}' is denied by policy for this input."),
                 "rules": matching_rules(self.rules + plan_mode.active_rules(state), source, tool.name, tool_args),
                 "hint": "Do not retry the same call. Choose another way, or ask the user to run it themselves.",

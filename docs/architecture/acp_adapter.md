@@ -1,8 +1,8 @@
 # ACP の窓口（`dak-cli acp`）: Agent Client Protocol と DAK の API の対応
 
-PBI #314 / Task #315。Zed や JetBrains など Agent Client Protocol（ACP）に対応したエディタから DAK と会話し、
+Zed や JetBrains など Agent Client Protocol（ACP）に対応したエディタから DAK と会話し、
 ツールの承認・拒否をエディタの中で選べるようにするための対応を決める。この文書は設計の判断までを扱い、
-コードは変えない（実装は #316・#317）。
+コードは変えない（実装は別の作業）。
 
 - §1 置き場所: `dak-cli acp` のサブコマンドにする
 - §2 agent との間: ADK の HTTP API と `/approvals` を使い、A2A を使わない
@@ -36,8 +36,8 @@ PBI #314 / Task #315。Zed や JetBrains など Agent Client Protocol（ACP）�
 
 - 会話は ADK の `POST /run_sse`（`"streaming": false`）。`dak-cli` の `run_task` が使う `POST /run` と同じ本文で、イベントを 1 つずつ SSE の `data:` 行として返す。`/run` は全部のイベントをターンの終わりにまとめて返すので、エディタに進み具合（文の断片・ツール呼び出し）を順に見せられない
 - セッションは ADK の `POST /apps/dak_agent/users/{user}/sessions`（`AgentClient._ensure_session` と同じ）
-- 承認の答えは `POST /approvals/{id}/reply`（`agent/dak_agent/server.py`）。`docs/design/approval-queue.md` の 3 のとおり、`/run` に `adk_request_confirmation` の functionResponse を直接送る答え方は、同じ承認への二重の答え（ツールが 2 回動く）を止められないので、CLI も #405 で `/approvals` に移った。ACP の窓口も同じ経路で答える。#317 の手順 1 の「`run_task` の `tool_approval` の分岐と同じ形の functionResponse を `stream_events` で送る」は、この分岐が #405 で無くなっているため、`AgentClient.reply_approval`（`mode` は `once` / `reject`）に置き換える。`reply_approval` は次の確認があると events の配列ではなく `{"status": "needs_approval", …, "response": <events>}` を返すので、その `response` を events として読む（`cli/src/client.py` の `_needs_approval`）
-- A2A を使わない理由: DAK の承認は ADK のセッションのイベント（`adk_request_confirmation`）と `/approvals` の上にあり（#100・#101）、A2A の窓口からは答えられない。要望 #117 の「ACP = 人が使う IDE 面、A2A = エージェント間」のとおり、A2A はエージェント間の窓口として分けたままにする
+- 承認の答えは `POST /approvals/{id}/reply`（`agent/dak_agent/server.py`）。`docs/design/approval-queue.md` の 3 のとおり、`/run` に `adk_request_confirmation` の functionResponse を直接送る答え方は、同じ承認への二重の答え（ツールが 2 回動く）を止められないので、CLI も `/approvals` に移った。ACP の窓口も同じ経路で、`AgentClient.reply_approval`（`mode` は `once` / `reject`）で答える。`reply_approval` は次の確認があると events の配列ではなく `{"status": "needs_approval", …, "response": <events>}` を返すので、その `response` を events として読む（`cli/src/client.py` の `_needs_approval`）
+- A2A を使わない理由: DAK の承認は ADK のセッションのイベント（`adk_request_confirmation`）と `/approvals` の上にあり、A2A の窓口からは答えられない。元の要望の「ACP = 人が使う IDE 面、A2A = エージェント間」のとおり、A2A はエージェント間の窓口として分けたままにする
 
 ## 3. 対応表
 
@@ -77,8 +77,8 @@ PBI #314 / Task #315。Zed や JetBrains など Agent Client Protocol（ACP）�
 仕様の Prompt Turn は、取り消しを受けたエージェントに「言語モデルへの要求とツールの実行をできるだけ早く止め（SHOULD）」、`session/prompt` に `cancelled` で答えること（MUST）を求める。
 DAK の側では、取り消しが来る時点で 2 通りある:
 
-1. **`/run_sse` を読んでいる間**: SSE の接続を閉じ、`cancelled` を返す。`dak-cli` は `requests` で SSE を読み、読み取りのスレッドは次の行が来るまで止まっている。別のスレッドから応答を閉じてもその読み取りは起きない（2026-10-07 に手元で確かめた）ので、取り消しの印を立て、**次のイベントを受けた時点で**読み取りをやめて接続を閉じ、それまでに来たイベントはエディタに送らない（#317、`cli/src/acp_agent.py` の `_stream`）。ADK の `/run_sse` は、接続が切れると `runner.run_async` を `Aclosing` で閉じる（google-adk 2.8.0 `api_server.py` の `run_agent_sse` の `event_generator` が `GeneratorExit` / `CancelledError` を受けて閉じる。`/run` も `http.disconnect` を見て `worker_task.cancel()` する）。§5 (d) では、最初のイベントを読んだところで接続を閉じると、モデルは 1 回も呼ばれず（fake-LLM への要求 0 件）、セッションにもその後のイベントが残らなかった。ただし閉じるのは次の `await` の時点なので、すでに走っている LLM の呼び出しやツールの実行は、その 1 つが終わるまで止まらないことがある（fake-LLM はすぐ答えるので、この場合は確かめていない）
-2. **`session/request_permission` の答えを待っている間**: ターンは確認待ちですでに終わっている（§3.3 の 2。SSE は閉じている）。止めるものは無いので、**承認には答えず**に `cancelled` を返す。拒否を送らないのは、拒否の答えが invocation を再開させ、モデルをもう一度呼ぶから（仕様の「言語モデルへの要求を止める」に反する）。答えなかった承認は保留のまま残り、次の `session/prompt`（新しい発言）で捨てられる（`approval-queue.md` の 1 の最後の点）。それまでのあいだは BFF や `dak-cli approve` からも答えられる（#100 の「どのクライアントからでも答えられる」のとおり）
+1. **`/run_sse` を読んでいる間**: SSE の接続を閉じ、`cancelled` を返す。`dak-cli` は `requests` で SSE を読み、読み取りのスレッドは次の行が来るまで止まっている。別のスレッドから応答を閉じてもその読み取りは起きない（2026-10-07 に手元で確かめた）ので、取り消しの印を立て、**次のイベントを受けた時点で**読み取りをやめて接続を閉じ、それまでに来たイベントはエディタに送らない（`cli/src/acp_agent.py` の `_stream`）。ADK の `/run_sse` は、接続が切れると `runner.run_async` を `Aclosing` で閉じる（google-adk 2.8.0 `api_server.py` の `run_agent_sse` の `event_generator` が `GeneratorExit` / `CancelledError` を受けて閉じる。`/run` も `http.disconnect` を見て `worker_task.cancel()` する）。§5 (d) では、最初のイベントを読んだところで接続を閉じると、モデルは 1 回も呼ばれず（fake-LLM への要求 0 件）、セッションにもその後のイベントが残らなかった。ただし閉じるのは次の `await` の時点なので、すでに走っている LLM の呼び出しやツールの実行は、その 1 つが終わるまで止まらないことがある（fake-LLM はすぐ答えるので、この場合は確かめていない）
+2. **`session/request_permission` の答えを待っている間**: ターンは確認待ちですでに終わっている（§3.3 の 2。SSE は閉じている）。止めるものは無いので、**承認には答えず**に `cancelled` を返す。拒否を送らないのは、拒否の答えが invocation を再開させ、モデルをもう一度呼ぶから（仕様の「言語モデルへの要求を止める」に反する）。答えなかった承認は保留のまま残り、次の `session/prompt`（新しい発言）で捨てられる（`approval-queue.md` の 1 の最後の点）。それまでのあいだは BFF や `dak-cli approve` からも答えられる（承認の保留は「どのクライアントからでも答えられる」ので）
 
 承認の答えを `/approvals/{id}/reply` に送った後（その中で `/run` がターンの続きを最後まで実行する）に取り消しが来たときは、reply の応答が返るまで待ち（続きが終わるまで。`reply_approval` の上限は 300 秒）、その events は送らずに `cancelled` を返す。agent 側の続きは止まらない（`/approvals` の reply は agent の中で ADK の `/run` を `httpx.ASGITransport` で呼び、外の接続が切れたかを見ていないので、中の実行は切れないと読める。コードを読んだ判断で、動かしてはいない）。サーバ側で止めるのはこの PBI の範囲外。
 
@@ -88,26 +88,26 @@ DAK の側では、取り消しが来る時点で 2 通りある:
 
 1. SSE を最後まで読み、その間の `session/update` はふつうに送る（確認待ちの後のモデルの文も届く）
 2. SSE が閉じたら、このターンで確認を見たときだけ `GET /approvals` を読む。保留の承認（`kind: "approval"`）の最初の 1 件について `session/request_permission` を送る
-3. 答えを `POST /approvals/{id}/reply` に送る。同じ時点で保留の他の承認は、reply が `reject`（理由 `approvals.UNANSWERED_REASON`）で一緒に片づける（#406）。その元の呼び出しは `tool_call_update` の `failed` になり、必要ならモデルがもう一度呼ぶ（そのときまた確認が出る）。エディタに複数の承認を一度に並べないのはこのため
+3. 答えを `POST /approvals/{id}/reply` に送る。同じ時点で保留の他の承認は、reply が `reject`（理由 `approvals.UNANSWERED_REASON`）で一緒に片づける。その元の呼び出しは `tool_call_update` の `failed` になり、必要ならモデルがもう一度呼ぶ（そのときまた確認が出る）。エディタに複数の承認を一度に並べないのはこのため
 4. reply の応答を変換して送り、その中にまた確認があれば 2 に戻る。無ければ `end_turn`
 5. reply が断られたとき（`AgentClient.reply_approval` の `ApprovalError`）:
    - `409`（期限切れ。既定 900 秒、`DAK_APPROVAL_TIMEOUT_SECONDS`）: agent は答えの代わりに `timed_out` を流してターンを最後まで進めている（`approval-queue.md` の 4）。応答に events は無いので、元の呼び出しを `tool_call_update` の `failed` にし、「承認の期限が切れ、エージェントは先へ進んだ」旨の文の断片を送る。その続きでモデルが返した文はエディタに届かない（BFF や `GET /apps/…/sessions/…` では見える）。答え直さない
    - `404`（もう保留に無い。別のクライアントが先に答えた、など）: 同じく `failed` と、その旨の文の断片を送る
-   - どちらも、その後に 2 に戻って `GET /approvals` をもう一度読む（`409` の続きや、先に答えたクライアントの続きで、新しい確認が出ていることがある）。別のクライアントの新しい発言で捨てられた `404` なら、読み直しで見つかるのはその発言のターンの確認だが、どのクライアントが答えてもよいので（#100）そのまま聞く。無ければ `end_turn`
+   - どちらも、その後に 2 に戻って `GET /approvals` をもう一度読む（`409` の続きや、先に答えたクライアントの続きで、新しい確認が出ていることがある）。別のクライアントの新しい発言で捨てられた `404` なら、読み直しで見つかるのはその発言のターンの確認だが、どのクライアントが答えてもよいのでそのまま聞く。無ければ `end_turn`
 
 ## 4. 使わない機能と理由
 
-親 PBI #314 のスコープ外と揃える。
+この窓口を作ったときに決めたスコープ外と揃える。
 
 | 機能 | 使わない理由 |
 |---|---|
 | `session/load`（`loadSession`） | 過去のセッションの再開と履歴の送り直しはスコープ外。`loadSession: false` を返す |
 | `session/set_mode` | DAK のモード（adaptive mode）との対応はスコープ外。`modes` を返さない |
-| `fs/read_text_file`・`fs/write_text_file` | DAK のツールは mcp-server のコンテナ（`/projects` にマウントした場所）で動き、エディタの手元のファイルは触らない。エディタの作業場所と合わせる方法は #15（ローカル実行）と #16（権限の境界）の結果を待つ |
+| `fs/read_text_file`・`fs/write_text_file` | DAK のツールは mcp-server のコンテナ（`/projects` にマウントした場所）で動き、エディタの手元のファイルは触らない。エディタの作業場所と合わせる方法はローカル実行と権限の境界の検討の結果を待つ |
 | `terminal/*` | 同上 |
 | `session/new` の `cwd` | 同上（DAK の作業場所はエディタの `cwd` ではない）。受け取ってログに出すだけ |
-| `session/new` の `mcpServers` | 呼び出し元の MCP を使う話は #136 の範囲（`dak:tools` の `mcp_servers`）。この PBI ではつながない。`mcpCapabilities` も http・sse なしで返す |
-| `allow_always` / `reject_always` | 親 PBI のスコープ外（1 回ごとの許可・拒否だけ）。#100・#101 が入り、`/approvals` は `mode: "always"` を受けるので、`allow_always` → `always` は後から足せる（別 PBI） |
+| `session/new` の `mcpServers` | 呼び出し元の MCP を使う話は呼び出しごとの設定（`dak:tools` の `mcp_servers`）の範囲。この窓口ではつながない。`mcpCapabilities` も http・sse なしで返す |
+| `allow_always` / `reject_always` | スコープ外（1 回ごとの許可・拒否だけ）。`/approvals` は `mode: "always"` を受けるので、`allow_always` → `always` は後から足せる |
 | `authenticate` | DAK の利用者は `dak-cli login` の設定で決まる。`authMethods: []` |
 | 画像・音声・埋め込みの入力（`promptCapabilities`） | スコープ外。text と `resource_link` だけ |
 | `elicitation/create` | DAK の質問待ち（`ask_question`、Enforcer Mode）との対応はスコープ外 |
@@ -181,7 +181,7 @@ functionCall と functionResponse は同じ `id`（fake-LLM が付けた `call_�
  {"partial": false, "content": {"role": "model", "parts": [{"text": "FAKE_LLM_DEFAULT_RESPONSE"}]}}]
 ```
 
-ツールは実行された（mcp-server の答えが返った）が、`write_file` はディレクトリを含まないパス（`acp-capture-6816e3.txt`）で失敗した。session sandbox が無効のときは、`_session_path` がパスをそのまま返し、`os.makedirs(os.path.dirname(path))` が空の文字列で落ちる（当時の `mcp-server/main.py` の `write_file`）。ACP の窓口とは別の不具合なので #543 で起票した。#512 で書き込みが `_write_text` にまとまり、ディレクトリを含まないパスでは `makedirs` を呼ばなくなって直った（`mcp-server/tests/test_tools.py` の `test_write_file_bare_name_in_off_mode` で確かめている）。#317 の統合テストは、ディレクトリを含むパス（`acp-it/<名前>.txt` など）に書かせる。
+ツールは実行された（mcp-server の答えが返った）が、`write_file` はディレクトリを含まないパス（`acp-capture-6816e3.txt`）で失敗した。session sandbox が無効のときは、`_session_path` がパスをそのまま返し、`os.makedirs(os.path.dirname(path))` が空の文字列で落ちる（当時の `mcp-server/main.py` の `write_file`）。ACP の窓口とは別の不具合。その後、書き込みが `_write_text` にまとまり、ディレクトリを含まないパスでは `makedirs` を呼ばなくなって直った（`mcp-server/tests/test_tools.py` の `test_write_file_bare_name_in_off_mode` で確かめている）。ACP の窓口の統合テストは、ディレクトリを含むパス（`acp-it/<名前>.txt` など）に書かせる。
 
 同じ流れで `{"mode": "reject", "reason": "cancelled in editor"}` を送ると、元の呼び出しの結果は次のとおりで、mcp-server には何も書かれなかった:
 
@@ -201,6 +201,6 @@ functionCall と functionResponse は同じ `id`（fake-LLM が付けた `call_�
 ## 6. Python の版と SDK の版
 
 - SDK は `agent-client-protocol` の 0.12 系（`>=0.12.1,<0.13`）を使う。2026-09 に 1.0.0rc1・rc2 が出ているが、リリース候補なので使わない。1.0 が出たら依存の更新（Dependabot と `dependency-triage`）で上げる
-- SDK は Python 3.10 以上を求めるので、`cli/pyproject.toml` の `requires-python` を `">=3.9"` から `">=3.10"` に上げる（#316）。Python 3.9 は 2025-10 に保守が終わっている
+- SDK は Python 3.10 以上を求めるので、`cli/pyproject.toml` の `requires-python` を `">=3.9"` から `">=3.10"` に上げる。Python 3.9 は 2025-10 に保守が終わっている
 - CI の unit ジョブ（`.github/workflows/ci.yml`）は `astral-sh/setup-uv` で `uv sync` するだけで、Python の版を固定していない。uv は `requires-python` を満たす Python を選ぶので、下限を上げてもジョブの書き換えは要らない。統合テスト（`tests/integration/pyproject.toml`）はすでに `>=3.11`
-- ライセンス: SDK は Apache-2.0（DAK と同じ）。SDK の依存は pydantic（MIT）だけで、`cli/uv.lock` には今 pydantic が無いので、pydantic とその依存（pydantic-core など）も新しく入る。`docs/maintenance/license-policy.md` の検査は #316 の `uv lock` の後に通す
+- ライセンス: SDK は Apache-2.0（DAK と同じ）。SDK の依存は pydantic（MIT）だけで、`cli/uv.lock` には今 pydantic が無いので、pydantic とその依存（pydantic-core など）も新しく入る。`docs/maintenance/license-policy.md` の検査は `uv lock` の後に通す

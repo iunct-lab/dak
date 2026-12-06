@@ -1,5 +1,5 @@
 # Opt-in: one disposable container per user session for the mcp-server tools
-# (SANDBOX_MODE=docker, docs/design/session-sandbox.md, PBI #20).
+# (SANDBOX_MODE=docker, docs/design/session-sandbox.md).
 #
 #   docker compose -f docker-compose.yml -f docker-compose.sandbox.yml up -d --build
 #

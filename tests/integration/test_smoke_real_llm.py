@@ -162,7 +162,7 @@ OVERHEAD_SCHEMA = {"type": "object", "properties": {"greeting": {"type": "boolea
 
 
 def test_minimal_overhead_matches_direct_call(agent):
-    """PBI #139: the minimal DAK call (no tools) against the same call made
+    """The minimal DAK call (no tools) against the same call made
     directly with LiteLLM, on the real model. Usage is model-reported, so this
     only records the difference (docs/architecture/serverless.md section 4);
     the fixed bound is in test_minimal_overhead.py with the fake LLM."""
@@ -225,7 +225,7 @@ LONG_INVESTIGATION = [
 
 
 def _context_metrics(events: list) -> dict:
-    """The long-loop metrics of PBI #93 from a session's events: a model call is
+    """The long-loop metrics from a session's events: a model call is
     an event with usage, an error, or the harness's [CONTEXT_OVERFLOW] answer; it
     overflowed when it is one of the last two."""
     def overflowed(e):
@@ -244,7 +244,7 @@ def _context_metrics(events: list) -> dict:
 
 
 def test_long_investigation_records_context_metrics(agent, record_testsuite_property):
-    """PBI #93: a multi-turn tool loop on the real model, recording the overflow
+    """A multi-turn tool loop on the real model, recording the overflow
     rate, the compactions and the tokens in the JUnit XML (`--junitxml`; a suite
     property, as the suite is xunit2), which `dak-maint eval-record` adds to
     history.jsonl (docs/eval/README.md). The metrics come from the session's

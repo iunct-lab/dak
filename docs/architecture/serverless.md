@@ -1,9 +1,9 @@
 # DAK のサーバレス構成（AWS）— 設計と費用の概算
 
-> Status: 実行環境を Lambda に決定（2026-10-08）、配置は #135 · 初版 2026-09-21 · 要望 #131
+> Status: 実行環境を Lambda に決定（2026-10-08）、配置は §5 の 7 · 初版 2026-09-21
 > 対象: ほかのアプリが標準の API として DAK を呼び、LLM 機能を使う用途。設計は特定の呼び出し元に依存しない。
 > 前提: フロントエンドは呼び出し元のものだけ（DAK の BFF / HTMX と CLI は使わない）。
-> 単価・対応リージョンは 2026-09-21 に公式ページで確認した値。数値は見積もり。ただし §3 の「S1 の実測（#252）」は 2026-10-07、「S2 の実測（#253）」と「イメージの大きさ（#251）」は 2026-10-08、§4 の「最小の呼び出しの上乗せ（#248）」は 2026-10-09、「実用途の実測（#249）」は 2026-10-26、「message threads の実測（#1075）」は 2026-11-28 の実機の値。
+> 単価・対応リージョンは 2026-09-21 に公式ページで確認した値。数値は見積もり。ただし §3 の「S1 の実測」は 2026-10-07、「S2 の実測」と「イメージの大きさ」は 2026-10-08、§4 の「最小の呼び出しの上乗せ」は 2026-10-09、「実用途の実測」は 2026-10-26、「message threads の実測」は 2026-11-28 の実機の値。
 
 ## 0. 結論
 
@@ -11,11 +11,11 @@
    高度な機能（ツール、スキル、モード切替、A2A、検査と再試行）は、呼び出し元が有効にしたときだけ費用がかかる。
 2. **最初の見積もりでは、今の DAK はこの条件を満たしていなかった。** DAK 経由は直接呼び出しの約 2 倍になった。
    原因は、エージェントであること自体ではなく、設定がプロセス全体で 1 通りに固定されていることにあった（§2）。これを直す PBI を切った（§5）。
-   直した後の実測（#249、§4）では、LLM の呼び出し回数は直接呼び出しと同じで、1 セッションの費用の差は約 3%（推論トークンのばらつきを含む）だった。
-   ただし、ツールと出力スキーマを一緒に使うと、スキーマに合わない応答が検査されずに返る（#1001）。
+   直した後の実測（§4 の「実用途の実測」）では、LLM の呼び出し回数は直接呼び出しと同じで、1 セッションの費用の差は約 3%（推論トークンのばらつきを含む）だった。
+   ただし、ツールと出力スキーマを一緒に使うと、スキーマに合わない応答が検査されずに返る（§5 の 8）。
 3. **サーバレスは成り立つ。** 1 回の呼び出しを「上限つき・状態を持たない」ものにすれば、Lambda でも AgentCore Runtime でも動く。
    費用はほぼ LLM で決まり、実行環境の費用は月 300 セッションでも Lambda で月 2 USD ほど（実測の所要時間から。§4）。
-4. **決定と未決**（§6）: Global CRIS は許可（2026-09-21）。実行環境は Lambda（S1）に決めた（2026-10-08、実機での実現性検証 #141 の後）。
+4. **決定と未決**（§6）: Global CRIS は許可（2026-09-21）。実行環境は Lambda（S1）に決めた（2026-10-08、実機での実現性検証の後）。
 
 ## 1. 想定する使い方（見積もりの仮定）
 
@@ -31,18 +31,18 @@
 
 ## 2. 今の DAK の制約
 
-### DAK を通すと費用が増える原因（#131 の追記を受けて分解）
+### DAK を通すと費用が増える原因
 
-| 要因 | 現状（根拠） | 直す PBI |
+| 要因 | 現状（根拠） | 直す作業（§5 の順） |
 |---|---|---|
-| 指示と出力の形を、呼び出しごとに渡せない | 指示・ツール・モデル・MCP の接続先は、import 時の環境変数で固定（`agent/dak_agent/agent.py:40-100`）。ADK 2.8 の `/run` には `state_delta` / `custom_metadata` の受け口がある（`google/adk/cli/api_server.py:521-532`）が、使っていない | #137 |
-| ツールの定義が毎回すべて載る | MCP の 8 ツールと内蔵ツール（`planner`、`switch_mode`、`list_skills`、`enable_skill`、`read_tool_output`）| #136 |
-| ツールが確認待ちで止まる（実際は止まらない） | `agent/dak_agent/agent.py:45` の `require_confirmation=True` は `AdaptiveAgent` が捨てるので効かず、モデルに渡る MCP のツールセットは全部 `require_confirmation=False`（`docs/design/permission-boundary.md`）| #136 / #101 |
-| 検査を LLM の往復でしか行えない | 検査をツールとして渡すと、通る場合も「ツール → 結果 → 最終応答」の往復が要る | #140 |
-| キャッシュが効かない経路 | Luna のプロンプトキャッシュは Responses API だけで効く。LiteLLM の `bedrock/` の既定は Converse | #94 |
-| モード切替の Meta-LLM | 切替のたびに 1 回（`agent/dak_agent/mode_manager.py:216`）。毎ターンではない（最初の見積もりでは多く数えていた）| #139（呼び出し元が有効にしたときだけ）|
+| 指示と出力の形を、呼び出しごとに渡せない | 指示・ツール・モデル・MCP の接続先は、import 時の環境変数で固定（`agent/dak_agent/agent.py:40-100`）。ADK 2.8 の `/run` には `state_delta` / `custom_metadata` の受け口がある（`google/adk/cli/api_server.py:521-532`）が、使っていない | 2 |
+| ツールの定義が毎回すべて載る | MCP の 8 ツールと内蔵ツール（`planner`、`switch_mode`、`list_skills`、`enable_skill`、`read_tool_output`）| 3 |
+| ツールが確認待ちで止まる（実際は止まらない） | `agent/dak_agent/agent.py:45` の `require_confirmation=True` は `AdaptiveAgent` が捨てるので効かず、モデルに渡る MCP のツールセットは全部 `require_confirmation=False`（`docs/design/permission-boundary.md`）| 3 と、権限の仕組み（`docs/design/permission-boundary.md`） |
+| 検査を LLM の往復でしか行えない | 検査をツールとして渡すと、通る場合も「ツール → 結果 → 最終応答」の往復が要る | 5 |
+| キャッシュが効かない経路 | Luna のプロンプトキャッシュは Responses API だけで効く。LiteLLM の `bedrock/` の既定は Converse | プロンプトキャッシュの評価（`docs/design/prompt_cache_evaluation.md`） |
+| モード切替の Meta-LLM | 切替のたびに 1 回（`agent/dak_agent/mode_manager.py:216`）。毎ターンではない（最初の見積もりでは多く数えていた）| 4（呼び出し元が有効にしたときだけ）|
 
-上乗せが 0 であることは、#139 で CI の不変条件にする。
+上乗せが 0 であることは、CI の不変条件にする（§5 の 4）。
 
 CI の統合テスト `tests/integration/test_minimal_overhead.py` が、指示と出力スキーマだけを渡し `dak:tools: []` でツールを選ばない呼び出しについて、次を毎回確かめる（fake-LLM が受け取ったリクエストを数える）。
 
@@ -51,13 +51,13 @@ CI の統合テスト `tests/integration/test_minimal_overhead.py` が、指示�
 
 ### サーバレスで困る点
 
-| 点 | 現状（根拠） | 直す PBI |
+| 点 | 現状（根拠） | 直す作業（§5 の順） |
 |---|---|---|
-| プロセスに置いた状態 | 有効スキル（`agent/dak_agent/adaptive_agent.py:42`）、モード切替のフラグ（`agent/dak_agent/mode_manager.py:38-39`）、指示の直接書き換え（`agent/dak_agent/adaptive_agent.py:319`、`agent/dak_agent/skill_tools.py:212`）が、全セッションで共有される 1 インスタンスに載っている。**Docker でもセッションが混ざる不具合** | #133 |
-| 1 ターンの上限が無い | `RunConfig` の指定が無い。ADK の `max_llm_calls` は、プロセス全体の `ADK_MAX_LLM_CALLS` でしか変えられない（#134 で DAK 独自の上限を足した: `call_config.md` の「1 ターンの上限」） | #134 |
-| 開発用サーバで起動 | ADK の開発用アプリ（`get_fast_api_app(web=True, a2a=True)`）を uvicorn で動かす（`agent/dak_agent/server.py`、`agent/Dockerfile` の末尾）。`agent/entrypoint.sh` が `agent.json` をファイルに書く | #135 |
-| シェル・ファイル系ツール | `mcp-server/main.py` の `run_command`（`shell=True`）。作業場所はバインドマウントの `/projects` | #136（呼び出しで外せる）|
-| 起動の重さ | import 時に Langfuse の `auth_check`（通信あり、`agent/dak_agent/patches.py:26-43`）と、solana などの読み込み | #135 |
+| プロセスに置いた状態 | 有効スキル（`agent/dak_agent/adaptive_agent.py:42`）、モード切替のフラグ（`agent/dak_agent/mode_manager.py:38-39`）、指示の直接書き換え（`agent/dak_agent/adaptive_agent.py:319`、`agent/dak_agent/skill_tools.py:212`）が、全セッションで共有される 1 インスタンスに載っている。**Docker でもセッションが混ざる不具合** | 1 |
+| 1 ターンの上限が無い | `RunConfig` の指定が無い。ADK の `max_llm_calls` は、プロセス全体の `ADK_MAX_LLM_CALLS` でしか変えられない（DAK 独自の上限を足した: `call_config.md` の「1 ターンの上限」） | 5 |
+| 開発用サーバで起動 | ADK の開発用アプリ（`get_fast_api_app(web=True, a2a=True)`）を uvicorn で動かす（`agent/dak_agent/server.py`、`agent/Dockerfile` の末尾）。`agent/entrypoint.sh` が `agent.json` をファイルに書く | 7 |
+| シェル・ファイル系ツール | `mcp-server/main.py` の `run_command`（`shell=True`）。作業場所はバインドマウントの `/projects` | 3（呼び出しで外せる）|
+| 起動の重さ | import 時に Langfuse の `auth_check`（通信あり、`agent/dak_agent/patches.py:26-43`）と、solana などの読み込み | 7 |
 
 ## 3. 構成案
 
@@ -68,7 +68,7 @@ CI の統合テスト `tests/integration/test_minimal_overhead.py` が、指示�
   → CloudFront → API Gateway HTTP API → 呼び出し元の Lambda
        POST /v1/generate … ジョブを作る（202 と job id を返す）
        GET  /v1/jobs/{id} … ポーリング
-  → DAK（S1 / S2）を IAM 認証で呼ぶ。1 回ごとに次を渡す（#137 / #136 / #138 / #134 / #140）
+  → DAK（S1 / S2）を IAM 認証で呼ぶ。1 回ごとに次を渡す
        指示・出力スキーマ・ツール（なし / 一部 / 呼び出し元の MCP）・モデル・上限・検査
   DAK → Bedrock bedrock-runtime（global.openai.gpt-5.6-luna）。実行ロールの bedrock:InvokeModel で呼び、API キーは作らない
 ```
@@ -81,9 +81,9 @@ CI の統合テスト `tests/integration/test_minimal_overhead.py` が、指示�
 
 - 呼び出し元が `InvokeFunction`（非同期の Event）で起動する。上限は 1 回 15 分、応答は 6 MB（ストリーミング時 20 MB）。
 - 利点: 呼び出し元が Lambda なら、同じ仕組みで配置・運用できる。
-- 欠点: A2A の task を複数回の呼び出しにまたがって保持できない。ジョブ管理を自前で作る。Event 呼び出しは応答を返さないので、結果は DynamoDB のジョブに書き、呼び出し元がポーリングする（「ジョブ」の節、#716 で決定）。実測は下の表。
+- 欠点: A2A の task を複数回の呼び出しにまたがって保持できない。ジョブ管理を自前で作る。Event 呼び出しは応答を返さないので、結果は DynamoDB のジョブに書き、呼び出し元がポーリングする（「ジョブ」の節）。実測は下の表。
 
-### S1 の実測（#252、2026-10-07）
+### S1 の実測（2026-10-07）
 
 `agent/Dockerfile` に AWS Lambda Web Adapter を足した dev 用イメージ（arm64、メモリ 1,536 MB、タイムアウト 15 分）を ECR に置き、東京の Lambda に配置して、us-east-1 の Nemotron Super 3 120B（`bedrock/converse/nvidia.nemotron-super-3-120b`）を呼んだ。MCP サーバは置かず（`MCP_SERVER_URL` は届かない先）、セッションは `/tmp` の SQLite。モデルは Luna ではないので、時間は §4 の前提（Luna）にそのまま当てはまらない。各数値は 1 回の測定で、ばらつきは見ていない。
 
@@ -94,11 +94,11 @@ CI の統合テスト `tests/integration/test_minimal_overhead.py` が、指示�
 | 30 秒を超えるターン（同期 Invoke） | 約 2,500 語の出力を求めて 379 秒、HTTP 200 で完了。直接の `Invoke` は API Gateway の 30 秒に縛られない |
 | 30 秒を超えるターン（非同期 Event） | 同じ指示で `InvokeFunction` が 0.85 秒で 202 を返し、約 86 秒（約 11 秒間隔のポーリングで完了を見た時刻）で完了。同じ指示でも 86〜379 秒とばらついた。Event は応答を返さず、失敗時は既定で最大 2 回再試行される（二重実行になりうる。未実測） |
 | 完了の受け取り（ポーリング） | `GET /apps/.../sessions/<id>` は、ターンの実行中は別のコンテナが受けて 404 になった（ログで確認。セッションがコンテナの `/tmp` にある）。完了後に同じコンテナへ届いた 1 回だけ 200。呼び出しごとのセッションで動かす方針（§3 共通）なら DAK のセッションをポーリングする設計にはならず、結果は呼び出し元が受ける経路（Destinations、または同期 `Invoke`）で決める |
-| IAM 認証の呼び出し | `lambda:InvokeFunction` を持つロールは成功（200）、持たないロールは AccessDeniedException。別の Lambda からの呼び出しは #135 で確かめた（下の「dev での実機の確認」） |
+| IAM 認証の呼び出し | `lambda:InvokeFunction` を持つロールは成功（200）、持たないロールは AccessDeniedException。別の Lambda からの呼び出しは、下の「dev での実機の確認」で確かめた |
 
-イメージは、読み取り専用のルートファイルシステムで動かすため、`entrypoint.sh` が起動時に書く `agent.json` をビルド時に作り、`uv run` を使わず venv の uvicorn を直接起動した（`/tmp` 以外に書かない）。本番の構成（#135）では、この 2 点を引き継ぐかと、呼び出しごとのセッションなら `/tmp` の SQLite を外せるかを決める。
+イメージは、読み取り専用のルートファイルシステムで動かすため、`entrypoint.sh` が起動時に書く `agent.json` をビルド時に作り、`uv run` を使わず venv の uvicorn を直接起動した（`/tmp` 以外に書かない）。本番の構成では、この 2 点を引き継ぐかと、呼び出しごとのセッションなら `/tmp` の SQLite を外せるかを決める。
 
-### Lambda の入口（#715）
+### Lambda の入口
 
 `agent/dak_agent/lambda_handler.py` の `handler(event, context)`。`adk web` も HTTP サーバも使わず、1 回の呼び出しで 1 ターンを返す。
 
@@ -112,9 +112,9 @@ CI の統合テスト `tests/integration/test_minimal_overhead.py` が、指示�
 - モジュールの先頭では標準ライブラリだけを import し、`dak_agent.agent` は最初の呼び出しで読む。Init の上限 10 秒（上の実測）に載せないため
 - `dak:tools` が無ければ `[]` を入れる。MCP サーバを配置しないので、届かない接続先を待たない（続きのセッションは前のターンの値を使う）
 - 呼び出しの本文と `state_delta` の値はログに出さない
-- モデルの API キーを Parameter Store から読める（#804）。`DAK_API_KEY_PARAMETER` にパラメータの**名前**を渡すと、最初の呼び出しで 1 回だけ読んで `ANTHROPIC_API_KEY` に入れる。値はテンプレート・イメージ・ログのどこにも書かない。実行ロールには、そのパラメータだけの `ssm:GetParameter` を許す。指定が無ければ何も読まない（Bedrock を実行ロールで呼ぶ構成）
+- モデルの API キーを Parameter Store から読める。`DAK_API_KEY_PARAMETER` にパラメータの**名前**を渡すと、最初の呼び出しで 1 回だけ読んで `ANTHROPIC_API_KEY` に入れる。値はテンプレート・イメージ・ログのどこにも書かない。実行ロールには、そのパラメータだけの `ssm:GetParameter` を許す。指定が無ければ何も読まない（Bedrock を実行ロールで呼ぶ構成）
 
-#### ジョブ（非同期の受け取り、#716）
+#### ジョブ（非同期の受け取り）
 
 結果の受け取りは「Event 呼び出し + 同じ関数の `op: get` でポーリング」に決めた（A2A の task は Lambda が呼び出しをまたいで持てず、Destinations は結果がジョブ ID でポーリングできないため）。
 
@@ -123,17 +123,42 @@ CI の統合テスト `tests/integration/test_minimal_overhead.py` が、指示�
 - 状態: `running` / `succeeded` / `waiting`（下の「セッション」）/ `failed` / `timed_out`（`running` のまま Lambda のタイムアウトの時刻を過ぎた。ターンの後の結果の書き込みに失敗したときも `running` のままなので同じく `timed_out` と読める。呼び出し元は再投入してよい）/ `not_found`
 - 失敗の理由: `job_exists`、`table_not_configured`（`DAK_TABLE` が無い）、`output_too_large`（`output` と `pending` で 350 KB 超。DynamoDB の 1 件の上限 400 KB）、`invalid_event`、例外のクラス名
 
-#### セッション（`session_id`、#721）
+#### セッション（`session_id`）
 
 `session_id`（と省略可の `user_id`。既定 `lambda`）を付けると、セッション（会話の履歴・state・承認待ちと質問）を `DAK_TABLE` に置き（`dynamodb_sessions.py`、最後の更新から 7 日で TTL）、次の同じ `session_id` の呼び出しが続きから動く。`job_id` と一緒に付けてよい。
 
 - 錠: ターンの前に `pk = S#<app>#<user>#<session_id>`, `sk = LOCK` を条件付きで書き（無いか `lock_until` を過ぎている）、ターンの後に消す。`lock_until` は Lambda の残り時間までなので、タイムアウトで止まった錠も、消すのに失敗した錠（ログに残し、結果はそのまま返す）も残らない。取れなければ LLM を呼ばずに `{"status": "failed", "error": "session_busy"}`
 - 結果: `{"status": "succeeded", "session_id", "output"}`。確認の要るツールか `ask_question` で止まったターンは `{"status": "waiting", "session_id", "output", "pending": [...]}`。`pending` の各項目は `GET /approvals` と同じ形（`id`・`session_id`・`kind`（`approval` / `question`）・`status`（`pending` / `timed_out`）など。`docs/design/approval-queue.md`）
-- 答え: `{"op": "reply", "session_id", "approval_id": "<pending の id>", "mode": "once" | "always" | "reject", "reason"?}`（承認）か `{…, "answer": "<text>"}`（質問）。`POST /approvals/{id}/reply` と同じ判定で、保留に無い id は `not_found`、承認に `mode` が無い・質問に `answer` が無いと `invalid_event`。期限切れの承認は `timed_out` の答えで再開し、結果に `"observation": "timed_out"` が付く（もう一度答えない）。再開したターンがまた止まれば、ふたたび `waiting`。止まったジョブ（`job_id` 付き）は、答えた後も `op: get` が `waiting` のまま。再開したターンの結果は `op: reply` の戻り値か、`op: reply` に付けた新しい `job_id` で受け取る（同じ `job_id` は `job_exists`）
+- 答え: `{"op": "reply", "session_id", "approval_id": "<pending の id>", "mode": "once" | "always" | "reject", "reason"?}`（承認）か `{…, "answer": "<text>"}`（質問）。`POST /approvals/{id}/reply` と同じ判定で（入口ごとの違いは下の「2 つの入口の契約」の表）、保留に無い id は `not_found`、承認に `mode` が無い・質問に `answer` が無いと `invalid_event`。期限切れの承認は `timed_out` の答えで再開し、結果に `"observation": "timed_out"` が付く（もう一度答えない）。再開したターンがまた止まれば、ふたたび `waiting`。止まったジョブ（`job_id` 付き）は、答えた後も `op: get` が `waiting` のまま。再開したターンの結果は `op: reply` の戻り値か、`op: reply` に付けた新しい `job_id` で受け取る（同じ `job_id` は `job_exists`）
 - アーティファクト（`read_tool_output` で読むツールの出力の全文）はターンをまたいで残らない
-- 質問と答え（Enforcer Mode、#879）: `ask_question` と `attempt_answer` は Enforcer Mode のときだけ組み込みツールに入る。テンプレートのパラメータ `EnforcerMode=true`（既定 `false`）で関数の `ENABLE_ENFORCER_MODE` になる。Enforcer Mode は文だけの応答を止めるので、呼び出しは `dak:tools` に `ask_question` と `attempt_answer` を入れる（入れないと答えを返せない。Lambda の `dak:tools` の既定は `[]` で、Enforcer Mode でも `attempt_answer` を自動では足さない — ツールを選ぶのは呼び出し元）。`attempt_answer` で終わったターンの `output` は、その `answer` の文（`confidence` / `sources_used` は返さない）。ジョブの `op: get` の `output` も同じ
+- 質問と答え（Enforcer Mode）: `ask_question` と `attempt_answer` は Enforcer Mode のときだけ組み込みツールに入る。テンプレートのパラメータ `EnforcerMode=true`（既定 `false`）で関数の `ENABLE_ENFORCER_MODE` になる。Enforcer Mode は文だけの応答を止めるので、呼び出しは `dak:tools` に `ask_question` と `attempt_answer` を入れる（入れないと答えを返せない。Lambda の `dak:tools` の既定は `[]` で、Enforcer Mode でも `attempt_answer` を自動では足さない — ツールを選ぶのは呼び出し元）。`attempt_answer` で終わったターンの `output` は、その `answer` の文（`confidence` / `sources_used` は返さない）。ジョブの `op: get` の `output` も同じ
 
-### 呼び出し元との契約（#837）
+### 2 つの入口の契約（Docker と Lambda）
+
+DAK の呼び出し元が使う入口は 2 つある。Docker の DAK は HTTP（`agent/dak_agent/server.py`。ADK の FastAPI アプリに `/approvals` を足したもの）、Lambda の DAK は呼び出しの本文（`agent/dak_agent/lambda_handler.py`）で受ける。同じ働きが 2 つの入口でどう違うかを、この表で並べる。片方の入口を変えるときは、この表のその行と、もう片方の列を見る。
+
+- 根拠の列の `<file>.py:<行>` は `agent/dak_agent/` の下のファイル、`test_…` は `agent/tests/`（`tests/integration/` と書いたものは統合テスト）のテスト
+- 2 つの入口の振る舞いは揃えていない。違いはそのまま書いてある
+- 並べるのは `/run`・`/run_sse`・`/approvals`（と、その前に要る ADK のセッションのルート）と Lambda の呼び出し。ADK の開発用のルート（`DAK_DEV_API=1` のもの）と A2A のルートは入れていない（下の表の「無い」は A2A のことを言っていない）
+- Lambda の列の詳しい形は、上の「Lambda の入口」「ジョブ」「セッション」と下の「呼び出し元との契約」。Docker の承認の詳しい形は `docs/design/approval-queue.md`、`dak:` キーは `call_config.md`
+
+| 項目 | Docker（`server.py`） | Lambda（`lambda_handler.py`） | 根拠 |
+|---|---|---|---|
+| 要求の入口 | HTTP。`POST /run`（応答は 1 つの JSON）と `POST /run_sse`（SSE）。ADK のルートで、`server.py` は ADK のアプリを組み立てて使う。本文のキーは `app_name`・`user_id`・`session_id`・`new_message`・`state_delta`（camelCase でも受ける） | Lambda の呼び出しの本文（event）。`handler`（同期と Event の呼び出し）と `stream`（本文に `"stream": true`。応答のストリーミング）。`op` が無ければ 1 ターン、`op: get` はジョブの確認、`op: reply` は答え。HTTP のルートは無い | `server.py:56`、`server.py:88`、`lambda_handler.py:187`、`lambda_handler.py:458`、`lambda_handler.py:476`、`lambda_runtime.py:79`。`test_approval_routes_are_added_next_to_adk_routes`、`test_handler_is_a_sync_wrapper`、`test_event_without_stream_is_one_json_as_before` |
+| 発話と添付 | `new_message` に genai の Content（`{"role": "user", "parts": […]}`）。発話も添付も `parts` に入れる。`server.py` は `new_message` の中身を検査しない（形が Content でなければ ADK の検証で 422） | `message`（文字列。`op: reply` 以外では必須）と `parts`（省略可）。`parts` の各要素は `text` か `inlineData` のどちらか 1 つだけで、`message` の後ろに足す。ほかの形は `invalid_event` | `server.py:193`（答えが `/run` に渡す形）、`lambda_handler.py:233`、`lambda_handler.py:257`、`lambda_handler.py:298`。`test_attachments_follow_the_message_in_order`、`test_attachment_other_than_text_or_inline_data_is_refused` |
+| `state_delta` | `/run`・`/run_sse` の `state_delta`（`stateDelta` でも受ける）。DAK が所有するキー（ADK のスコープの接頭辞を外した名前が `dak_` で始まるキーと、計画のキー）があると、ADK に渡す前に 400 で断り、`detail` にそのキーの名前を返す。セッションを作る・書き換える要求（`POST`・`PATCH /apps/…/sessions…`）の state も同じに断る。`dak:tools` が無ければ、スキルとモードによる組み立てのまま | event の `state_delta`（辞書。camelCase の別名は無い）。DAK が所有するキーがあると、LLM を呼ばずに `invalid_event`（キーの名前は返さない）。`dak:tools` が無ければ `[]` を入れる（続きのセッションは前のターンの値）。`mcp_servers` と `dak:tools` を一緒に送ると `invalid_event`。`op: reply` の `state_delta` は読まない | `server.py:76`、`server.py:81`、`server.py:99`、`permission.py:147`、`lambda_handler.py:91`、`lambda_handler.py:230`、`lambda_handler.py:235`、`lambda_handler.py:239`。`test_caller_cannot_set_always_rules`、`test_caller_config_keys_still_accepted`、`test_owned_state_keys_are_refused_like_run`、`test_no_tools_declared_when_dak_tools_omitted` |
+| セッションの続け方 | セッションは要る。先に ADK のセッションのルート（`POST /apps/{app}/users/{user}/sessions`）で作り、`/run` に同じ `session_id` を付けて続ける。無いセッションへの `/run`・`/run_sse` は 404。置き場は `SESSION_SERVICE_URI`。同じセッションのターンを 1 本にする錠は `/run` には無い（答えにだけある。下の「同時の答え」） | `session_id` は省略できる。無ければ呼び出しごとにメモリのセッションを作って捨てる。あれば `DAK_TABLE` に置き、無いセッションは作る（`op: reply` は作らずに `not_found`）。`user_id` の既定は `lambda`。ターンの前にセッションの錠を取り、取れなければ LLM を呼ばずに `session_busy`。`DAK_TABLE` が無ければ `table_not_configured` | `server.py:58`、`lambda_handler.py:219`、`lambda_handler.py:256`、`lambda_handler.py:325`、`lambda_handler.py:416`、`lambda_handler.py:421`、`lambda_handler.py:437`。`test_second_turn_with_session_id_carries_the_first`、`test_without_session_id_nothing_is_written`、`test_held_lock_refuses_a_second_turn_without_calling_the_llm`、`test_session_id_without_table_is_not_configured` |
+| 承認と質問の一覧 | `GET /approvals?user_id=…&session_id=…`（`app_name` の既定は `dak_agent`）が保留の配列を返す。`GET /approvals/stream` は同じ一覧の変化を SSE（`approval.asked`・`approval.timed_out`・`approval.replied`）で送る。無いセッションは 404。期限切れは項目の `status` を `timed_out` にして示すだけで、消費しない（期限内は `pending`） | 一覧だけを読む入口は無い。止まったターンの結果（`status` が `waiting`）の `pending` で受け取る。ジョブなら `op: get` の `pending` でも読める。項目の形は Docker と同じ（`id`・`kind`・`session_id`・`status` など。`status` は `pending` か `timed_out`）。`pending` はターンが終わった時点の値で、期限はそのあと答えたときに判定し直す | `server.py:137`、`server.py:146`、`server.py:204`、`server.py:217`、`lambda_handler.py:150`、`lambda_handler.py:342`、`lambda_handler.py:440`、`lambda_handler.py:446`。`test_list_shows_the_pending_approval`、`test_list_marks_an_expired_approval_without_consuming_it`、`test_list_of_an_unknown_session_is_404`、`test_confirmation_waits_and_once_runs_the_tool`、`test_waiting_job_is_polled_with_its_pending_list` |
+| 答え（形） | `POST /approvals/{id}/reply`。本文は `user_id`・`session_id`（必須）と `app_name`・`mode`・`reason`・`answer`。承認には `mode`（`once`・`always`・`reject`）と `reason`（既定は空の文字列。`null` は 422）、質問には `answer`。添付は付けられない（本文に `parts` を足しても読まれず、断られもしない） | `{"op": "reply", "session_id", "approval_id", …}` に `user_id`・`mode`・`reason`・`answer`・`parts`。`mode` の値は同じ。`reason` と `answer` の `null` は省略と同じ。`parts` は質問への答えにだけ付けられる（承認への答えに付けると `invalid_event`） | `server.py:154`、`server.py:163`、`lambda_handler.py:335`、`lambda_handler.py:352`、`lambda_handler.py:365`。`test_null_reason_and_answer_are_the_same_as_leaving_them_out`、`test_an_answer_to_a_question_carries_attachments`、`test_a_confirmation_reply_with_attachments_is_refused` |
+| 答え（形が違う） | 知らない `mode`、承認に `mode` が無い、質問に `answer` が無い: 422 | 同じ 3 つとも `invalid_event` | `server.py:158`、`server.py:182`、`server.py:186`、`lambda_handler.py:337`、`lambda_handler.py:363`、`lambda_handler.py:366`。`test_reply_with_an_unknown_mode_is_422`、`test_reply_to_an_approval_needs_a_mode`、`test_reply_is_judged_like_the_server` |
+| 答え（無い id） | 保留に無い id（答え済み・新しい発話で捨てられた・存在しない）は 404 で、何も流さない。無いセッションも 404 | 保留に無い id も、無いセッションも `not_found`。LLM を呼ばない | `server.py:133`、`server.py:177`、`lambda_handler.py:360`、`lambda_handler.py:431`。`test_reply_to_an_id_that_is_not_pending_is_404`、`test_reply_is_judged_like_the_server`、`test_reply_to_an_unknown_session_is_not_found` |
+| 答え（期限切れ） | 期限切れの承認への答えは、`timed_out` の答えに替えてターンを再開し、409 と `{"observation": "timed_out"}` を返す（再開したターンの Event は返さない。もう一度答えない）。質問は期限を理由に断らない。期限は `DAK_APPROVAL_TIMEOUT_SECONDS` | 同じに再開し、結果（`succeeded` か `waiting`。`output` も付く）に `"observation": "timed_out"` を足す。質問は期限を理由に断らない。期限の値も同じ | `server.py:187`、`server.py:199`、`lambda_handler.py:367`、`lambda_handler.py:449`、`approvals.py:139`。`test_expired_approval_is_answered_timed_out_and_the_job_says_so`、`tests/integration/test_approvals.py` の `test_timed_out_pending_returns_observation` |
+| 同時の答え | セッションごとの錠（プロセスの中だけ）で 1 本ずつにする。2 本目は待ってから判定されるので、同じ id なら 404 | セッションの錠（`DAK_TABLE`）が取れなければ待たずに `session_busy`。答えだけでなく、どのターンも同じ錠 | `server.py:121`、`server.py:172`、`lambda_handler.py:380`、`lambda_handler.py:421`。`test_held_lock_refuses_a_second_turn_without_calling_the_llm` |
+| 結果の形 | `/run` は ADK の Event の JSON の配列（キーは camelCase）、`/run_sse` は 1 つの Event を 1 行の `data:` で送る。答えの応答も `/run` と同じ配列。`status` や `output` のキーは無く、最終応答の文と保留は、呼び出し元が Event と `GET /approvals` から読む | `{"status", …}` の JSON 1 つ。`status` は `succeeded`・`waiting`・`failed`。`failed` には `output` が無く `error` が付く（下の「エラーの値」）。ほかの 2 つに付く `output` は最終応答の文（`attempt_answer` で終わったならその `answer`）。セッションがあれば `session_id`、止まっていれば `pending` が付く。ストリームは `{"event": <Event>}` の行（`/run_sse` の `data:` と同じ形）のあと、最後の行がこの結果 | `server.py:193`、`server.py:201`、`lambda_handler.py:103`、`lambda_handler.py:113`、`lambda_handler.py:332`、`lambda_handler.py:446`、`lambda_handler.py:465`。`test_reply_is_returned_as_output`、`test_attempt_answer_is_returned_as_output`、`test_stream_writes_events_while_the_turn_runs_then_the_result` |
+| 非同期のジョブ | 無い（`/run` は応答が返るまで接続を持つ） | `job_id` を付けると結果を `DAK_TABLE` に残し、`{"op": "get", "job_id"}` で読める。`status` は `running`・`succeeded`・`waiting`・`failed`・`timed_out`（Lambda のタイムアウトを過ぎた `running`）・`not_found`。同じ `job_id` の 2 回目は `job_exists`、`stream` との併用は `invalid_event` | `lambda_handler.py:133`、`lambda_handler.py:155`、`lambda_handler.py:172`、`lambda_handler.py:206`、`lambda_handler.py:461`。`test_job_result_is_polled_with_get`、`test_same_job_id_twice_does_not_call_the_llm_again`、`test_running_job_past_its_deadline_is_timed_out`、`test_unknown_job_is_not_found` |
+| エラーの値 | HTTP の状態で返す。400（DAK が所有するキー）、404（無いセッション、保留に無い id）、409（期限切れの承認への答え。ADK のセッションのルートも、既にある `session_id` で作ると 409 を返す）、422（本文の形が違う）。答えの中で呼ぶ `/run` が 200 でなければ、その状態と本文をそのまま返す。ターンの中の例外の返し方は ADK のまま（`server.py` は包まない） | 呼び出しは成功で返り、結果が `{"status": "failed", "error": …}`。`error` は `invalid_event`・`session_busy`・`not_found`・`table_not_configured`・`job_exists`・`output_too_large`・`event_too_large` か、それ以外は例外のクラス名（例外の本文は返さず、ログにも出さない）。`handler` の外に出た例外は Lambda の関数エラーになり、`errorType` がクラス名 | `server.py:110`、`server.py:133`、`server.py:177`、`server.py:197`、`server.py:200`、`lambda_handler.py:135`、`lambda_handler.py:138`、`lambda_handler.py:177`、`lambda_handler.py:206`、`lambda_handler.py:262`、`lambda_handler.py:263`、`lambda_handler.py:360`、`lambda_handler.py:423`、`lambda_runtime.py:82`。`test_invalid_event_does_not_call_the_llm`、`test_failed_turn_and_oversized_output_are_recorded`、`test_an_attachment_too_large_for_the_session_table_is_named`、`test_handler_exception_is_posted_to_error_with_the_class_only` |
+
+### 呼び出し元との契約
 
 呼び出し元のアプリが Lambda の DAK を呼ぶアダプタは、この節だけを見て書けるようにする。値と名前は `agent/dak_agent/lambda_handler.py`・`lambda_runtime.py` が正で、形は単体テスト（`agent/tests/test_lambda_handler.py`・`test_lambda_runtime.py`）が確かめる。行の形を変えるときは PBI を立て、呼び出し元のアダプタと一緒に変える。
 
@@ -232,7 +257,7 @@ CI の統合テスト `tests/integration/test_minimal_overhead.py` が、指示�
 
 dev への配置（`sam deploy`・変更セットの実行）は費用がかかるので、承認は PBI を Ready にするときに上限額（USD）を添えて PBI の `## 回答` で 1 回だけ取り、Task の手順 1 では聞き直さない。上限を超える見込みになったら、配置の前に止めて PBI で聞き直す。詳しくは `deploy/aws/README.md` の「Build and deploy」。
 
-### dev での実機の確認（#719、2026-10-16）
+### dev での実機の確認（2026-10-16）
 
 `deploy/aws/` の 2 つのテンプレートを、東京の dev に配置して確かめた。`agent/Dockerfile.lambda` の arm64 イメージ（ECR 上で 337 MB）、メモリ 1,536 MB、モデルは us-east-1 の Claude Haiku 4.5（`bedrock/converse/us.anthropic.claude-haiku-4-5-20251001-v1:0`、IAM ロールで呼ぶ）。呼び出し元は `dev-caller.yaml` の `CallerRole` と `CallerFunction`。確かめたあと、両方のスタックと ECR の画像、呼び出し元のログを消した。各数値は 1 回の測定で、ばらつきは見ていない。
 
@@ -240,7 +265,7 @@ dev への配置（`sam deploy`・変更セットの実行）は費用がかか�
 |---|---|
 | IAM の許可と拒否 | `CallerRole` の `Invoke` は 200。`ProbeRole`（呼び出しの権限なし）は `AccessDeniedException`。`CallerFunction`（別の Lambda）から `Event` で起動して `op: get` でポーリングし、結果を受け取れた |
 | 出力スキーマ | 架空の要約の依頼（`dak:instruction` / `dak:output_schema` / `dak:tools: []`）で、スキーマに合う JSON（`summary` と `keywords`）が返った。**ただし `minItems` / `maxItems` を付けたスキーマは、3 回とも `{"status": "failed", "error": "BadRequestError"}`（Bedrock の構造化出力が配列の個数の制約を受け付けないためと推測。未確認）。外すと通った** |
-| 出力上限（#134） | `dak:max_output_tokens: 20` の呼び出しは `status: succeeded` で、`output` に `{"error": "output_schema_validation_failed", "attempts": 3, "issues": [{"message": "invalid JSON: …"}], "last_response": "<途中で切れた JSON>"}` が入った。切れたことは分かるが、出力上限に達したという理由は返らない |
+| 出力上限 | `dak:max_output_tokens: 20` の呼び出しは `status: succeeded` で、`output` に `{"error": "output_schema_validation_failed", "attempts": 3, "issues": [{"message": "invalid JSON: …"}], "last_response": "<途中で切れた JSON>"}` が入った。切れたことは分かるが、出力上限に達したという理由は返らない |
 | 60 秒を超えるターン | 約 8,000 トークンの長文を `CallerFunction` 経由（Event + 5 秒間隔のポーリング）で求め、74 秒（`CallerFunction` の Duration 72 秒、DAK の Duration 68 秒）で `succeeded`（8,111 字）。DAK の `START` は 1 回で、再試行は起きていない |
 | コールドスタート（3 回） | Init 0.21 / 0.20 / 0.31 秒（ハンドラが `dak_agent.agent` を最初の呼び出しで読むため）。最初の呼び出しの Duration は 35.2 / 15.2 / 15.2 秒（呼び出し側 36.6 / 16.5 / 16.6 秒） |
 | ウォーム（3 回） | Duration 4.97 / 4.67 / 4.71 秒（呼び出し側 5.8 / 5.5 / 5.5 秒）。同じ要約の依頼で、モデルの時間を含む |
@@ -249,20 +274,20 @@ dev への配置（`sam deploy`・変更セットの実行）は費用がかか�
 
 最初のコールドスタートが長い（35 秒）のは、新しい実行環境でイメージを初めて読んだためと推測している（未確認）。2 回目以降の 15 秒の内訳（依存の読み込み、MCP への接続待ち）は未計測。
 
-### dev でのセッションの確認（#723、2026-10-19）
+### dev でのセッションの確認（2026-10-19）
 
-`session_id` でターンをまたぐ部分（上の「セッション」）を、#719 と同じ形（東京の dev、`agent/Dockerfile.lambda` の arm64 イメージ、Claude Haiku 4.5）で確かめた。実行ロールの表への操作に `Query`（セッションの読み出し）と `DeleteItem`（錠の解放）を足した。呼び出しは同期 `Invoke` で、`CallerRoleArn` に指定した開発者の主体から直接送った（IAM の許可と拒否は #719 で確かめたので、`dev-caller.yaml` は配置していない）。確かめたあと、スタックと ECR の画像を消した。各数値は 1 回の測定。
+`session_id` でターンをまたぐ部分（上の「セッション」）を、上の「dev での実機の確認」と同じ形（東京の dev、`agent/Dockerfile.lambda` の arm64 イメージ、Claude Haiku 4.5）で確かめた。実行ロールの表への操作に `Query`（セッションの読み出し）と `DeleteItem`（錠の解放）を足した。呼び出しは同期 `Invoke` で、`CallerRoleArn` に指定した開発者の主体から直接送った（IAM の許可と拒否は「dev での実機の確認」で確かめたので、`dev-caller.yaml` は配置していない）。確かめたあと、スタックと ECR の画像を消した。各数値は 1 回の測定。
 
 | 確かめたこと | 結果 |
 |---|---|
 | 2 ターンの会話 | 同じ `session_id` で、1 ターン目に架空の名前を伝え、2 ターン目に名前を聞くと、その名前を答えた（`succeeded`。呼び出し側の時間は、コールドスタートを含む 1 ターン目が 33.7 秒、2 ターン目が 6.7 秒） |
 | 承認 | `dak:tools: ["plan_exit"]`（確認の要る組み込みツール）で `{"status": "waiting", "pending": [{"kind": "approval", "tool_name": "plan_exit", …}]}` が返り、`op: reply` の `mode: once` でツールが動いて `succeeded` |
-| 質問 | `ask_question` は Enforcer Mode（`ENABLE_ENFORCER_MODE=true`）のときだけ組み込みツールに入る。テンプレートの既定では、`dak:tools` に名前を書いてもツールが無い（モデルは質問を文で書いて `succeeded` で終わった）。dev の関数の環境変数に一時的に足すと、`{"status": "waiting", "pending": [{"kind": "question", …}]}` → `op: reply` の `answer` → `succeeded` で、答えを踏まえて続いた。ただし Enforcer Mode の答えは `attempt_answer` の呼び出しで返るので、`output` は `""`（#877） |
+| 質問 | `ask_question` は Enforcer Mode（`ENABLE_ENFORCER_MODE=true`）のときだけ組み込みツールに入る。テンプレートの既定では、`dak:tools` に名前を書いてもツールが無い（モデルは質問を文で書いて `succeeded` で終わった）。dev の関数の環境変数に一時的に足すと、`{"status": "waiting", "pending": [{"kind": "question", …}]}` → `op: reply` の `answer` → `succeeded` で、答えを踏まえて続いた。ただし Enforcer Mode の答えは `attempt_answer` の呼び出しで返るので、`output` は `""` |
 | 表の項目 | `aws dynamodb scan` で、セッションの項目（`S#…` の `META` とイベント）は `expires_at` が 7 日後、ジョブは 1 日後。`expires_at` の無い項目は 0 件 |
 
-### dev での質問と答えの確認（#881、2026-10-20）
+### dev での質問と答えの確認（2026-10-20）
 
-上の「質問と答え」を、#723 と同じ形（東京の dev、`agent/Dockerfile.lambda` の arm64 イメージ、Claude Haiku 4.5、同期 `Invoke` を `CallerRoleArn` に指定した開発者の主体から）で、`EnforcerMode=true` で配置して確かめた。確かめたあと、スタックと ECR の画像を消した。各数値は 1 回の測定。
+上の「質問と答え」を、「dev でのセッションの確認」と同じ形（東京の dev、`agent/Dockerfile.lambda` の arm64 イメージ、Claude Haiku 4.5、同期 `Invoke` を `CallerRoleArn` に指定した開発者の主体から）で、`EnforcerMode=true` で配置して確かめた。確かめたあと、スタックと ECR の画像を消した。各数値は 1 回の測定。
 
 | 確かめたこと | 結果 |
 |---|---|
@@ -271,7 +296,7 @@ dev への配置（`sam deploy`・変更セットの実行）は費用がかか�
 
 質問の呼び出しには `job_id` も付けていた。そのジョブは、`job_id` を付けない `op: reply` で答えた後も `op: get` が `waiting` のまま（上の「答え」）。
 
-### dev でのストリームの確認（#840、2026-11-22）
+### dev でのストリームの確認（2026-11-22）
 
 上の「呼び出し元との契約」のストリーム（`InvokeWithResponseStream`）・確認の再開・同期・Event + `op: get` を、dev に常設のスタックの関数（東京、arm64、Claude Haiku 5.5、`EnforcerMode=false`）で確かめた。関数のイメージは `v0.111.2` のコードから作ったもの。dev のスタックが許可した呼び出し元のロール（`SecondCallerRoleArn`）から `InvokeWithResponseStream` / `Invoke` を送った。各数値は 1 回の測定で、時間は呼び出し側で測り（呼び出しの開始から、行が届くまで）、小数 1 桁に丸めた。
 
@@ -279,7 +304,7 @@ dev への配置（`sam deploy`・変更セットの実行）は費用がかか�
 |---|---|
 | ストリームの到着（簡単な 1 問） | コールドスタート（イメージ更新直後）: 最初の `{"event": …}` の行が 27.5 秒、最後の `succeeded` の行が 28.8 秒に届いた（差 1.3 秒、全 5 行）。ウォーム（2 回目）: 3.3 秒と 3.9 秒（差 0.6 秒、全 4 行）。どちらも最初の行は最後の行より前に届き、最後の行は `{"status": "succeeded"}` |
 | 確認 → 答え | `dak:tools: ["plan_exit"]` と `session_id` で、最後の行が `{"status": "waiting", "pending": [{"kind": "approval", "tool_name": "plan_exit", …}]}`（全 11 行、4.3 秒）。`op: reply` の `mode: once` と `stream` で、最後の行が `succeeded`（全 23 行、4.1 秒）。ツールを呼ばせる指示にしないと、モデルは呼ばずに `succeeded` で終わった（1 回） |
-| 質問（`ask_question`） | この関数は `EnforcerMode=false` なので `ask_question` が組み込みツールに無い。`dak:tools: ["ask_question"]` で質問させても、モデルは質問を文で書いて `succeeded` で終わった（`waiting` にならない）。質問の `waiting` と `reply` は #881 で確かめたが、そこは同期の `Invoke` で、ストリームでの質問は dev では確かめていない |
+| 質問（`ask_question`） | この関数は `EnforcerMode=false` なので `ask_question` が組み込みツールに無い。`dak:tools: ["ask_question"]` で質問させても、モデルは質問を文で書いて `succeeded` で終わった（`waiting` にならない）。質問の `waiting` と `reply` は上の「dev での質問と答えの確認」で確かめたが、そこは同期の `Invoke` で、ストリームでの質問は dev では確かめていない |
 | 同期 | `Invoke` に `stream` なしで、結果の JSON 1 つ（`status: succeeded`、3.9 秒） |
 | Event + `op: get` | `job_id` 付きの `Event` は 202。4 秒後の最初の同期の `op: get` で `succeeded` と `output` が返った |
 
@@ -289,7 +314,7 @@ dev への配置（`sam deploy`・変更セットの実行）は費用がかか�
 - 利点: LLM の応答待ちの間は CPU が課金されない。A2A の task をそのまま使えるので、憲章の「標準プロトコルで結合」に合う。
 - 欠点: AWS 固有の実行環境になる。アイドルのセッションは回収される（回収までの時間は `idleRuntimeSessionTimeout` で設定する。下の実測では 120 秒にした）。
 
-### S2 の実測（#253、2026-10-08）
+### S2 の実測（2026-10-08）
 
 `agent/Dockerfile` のイメージに、AgentCore Runtime の HTTP の入口（`0.0.0.0:8080` の `GET /ping` と `POST /invocations`。`/invocations` は DAK の `/run`、`"stream": true` なら `/run_sse` に流す）を足した dev 用イメージを、東京の AgentCore Runtime に HTTP プロトコルで配置した。入口は書き捨てで、リポジトリには入れていない。
 モデルは呼ばず、コンテナの中の OpenAI 互換の偽のサーバが答えた（指示で遅延を指定できる。ストリーミングでは 5 秒ごとに部分を返す）。MCP サーバは置かず、セッションはコンテナの `/tmp` の SQLite。アイドルの回収は `idleRuntimeSessionTimeout=120` に設定した。各数値は 1 回の測定で、ばらつきは見ていない。時間は呼び出し側（AWS CLI）で測ったので、CLI の起動の約 1 秒を含む。
@@ -297,7 +322,7 @@ dev への配置（`sam deploy`・変更セットの実行）は費用がかか�
 | 確かめたこと | 結果 |
 |---|---|
 | アーキテクチャ | ARM64 のコンテナが必須（[HTTP プロトコルの契約](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-http-protocol-contract.html)）。arm64 のマシンで `agent/Dockerfile` をそのままビルドして動いた。x86_64 のマシンでは `docker buildx build --platform linux/arm64` でのクロスビルドが要るはずだが、試していない |
-| 配置 | イメージ（#251 より前の依存、ECR 上で 360 MB）を指定して `create-agent-runtime` から READY まで 3.9 秒 |
+| 配置 | イメージ（下の「イメージの大きさ」の計測より前の依存、ECR 上で 360 MB）を指定して `create-agent-runtime` から READY まで 3.9 秒 |
 | 1 ターンの実行 | 成功。`InvokeAgentRuntime` が DAK の応答を返した |
 | コールドスタート | 作った直後の最初の呼び出しが 30.2 秒。うち約 14 秒は応答したプロセスが起動する前（CLI の起動の約 1 秒を含む。残りは microVM とイメージの起動と見られる）、6.1 秒が DAK の読み込み、9.8 秒が最初のターン。別のセッションの最初の呼び出しは 10.5 秒で、応答したプロセスは呼び出しの前から動いていた（AWS が前もって起動していたと見られるが、仕組みは確かめていない）。同じセッションの 2 回目は 1.5 秒（DAK の処理は 0.04 秒）。どのプロセスでも最初のターンだけが 7.6〜9.8 秒かかった（原因は未確認。S1 でも初回が遅かったが、モデルも条件も違うので比べていない） |
 | セッションの分離 | 2 つのセッション ID に、別のプロセス（DAK の読み込み時間と起動からの時間が違う）が応答した。ほかのセッションの会話が見えないことは試していない（入口は AgentCore のセッション ID を DAK のセッション ID に使うので、同じプロセスでも分かれる） |
@@ -308,13 +333,13 @@ dev への配置（`sam deploy`・変更セットの実行）は費用がかか�
 | 後片付け | `delete-agent-runtime` でランタイムとワークロード ID が消えた。ECR の画像も消した。前からあった ECR のリポジトリと実行ロールは消していない。この作業で作られたサービスにリンクされたロール（下）は残る |
 | 費用 | 未計測（実行環境を Lambda に決めたので測らない。要るときは Cost Explorer で見る）。§4 の S1 は x86 の単価で見積もっていて、実際（arm64）より約 2 割高め |
 
-配置する側の権限で、実機で初めて分かったこと（#562、#580、#589）:
+配置する側の権限で、実機で初めて分かったこと:
 
-- 名前で絞った権限だけではランタイムを作れない。作成の中で作られる既定のエンドポイント（`CreateAgentRuntimeEndpoint`）とワークロード ID（`CreateWorkloadIdentity`）が、名前の決まる前の `runtime/*`・`workload-identity/*` に対して、呼び出し側の権限で評価される。dev では、`CreateAgentRuntimeEndpoint` を `runtime/*` に（#562）、`CreateWorkloadIdentity` を `workload-identity/*` に、`GetAgentRuntime` と `DeleteAgentRuntime` を `runtime/*` に許した（#589）。使う・変える操作は `dak_dev_*` のまま
+- 名前で絞った権限だけではランタイムを作れない。作成の中で作られる既定のエンドポイント（`CreateAgentRuntimeEndpoint`）とワークロード ID（`CreateWorkloadIdentity`）が、名前の決まる前の `runtime/*`・`workload-identity/*` に対して、呼び出し側の権限で評価される。dev では、`CreateAgentRuntimeEndpoint` を `runtime/*` に、`CreateWorkloadIdentity` を `workload-identity/*` に、`GetAgentRuntime` と `DeleteAgentRuntime` を `runtime/*` に許した。使う・変える操作は `dak_dev_*` のまま
 - アカウントで最初のランタイムを作るとき、サービスにリンクされたロール `AWSServiceRoleForBedrockAgentCoreRuntimeIdentity` が作られる（`iam:CreateServiceLinkedRole` が要る。一度作れば残る）
-- `DeleteAgentRuntime` の中のワークロード ID の削除（`DeleteWorkloadIdentity`）も、呼び出し側の名前で CloudTrail に記録された。名前で絞った削除の権限では、ほかの名前で作ったランタイムのワークロード ID は消せない見込み（試していない。`DeleteWorkloadIdentity` は広げないと決めた。#589）
+- `DeleteAgentRuntime` の中のワークロード ID の削除（`DeleteWorkloadIdentity`）も、呼び出し側の名前で CloudTrail に記録された。名前で絞った削除の権限では、ほかの名前で作ったランタイムのワークロード ID は消せない見込み（試していない。`DeleteWorkloadIdentity` は広げないと決めた）
 
-### イメージの大きさ（#251、2026-10-08）
+### イメージの大きさ（2026-10-08）
 
 `agent/Dockerfile` を、arm64 の使い捨てのビルド環境（Docker 28、BuildKit）でそのままビルドした値。ECR には送っていない（圧縮サイズは `docker save | gzip -9` で見積もった）。イメージとレイヤの MB・GB は 10 進（1 GB = 10^9 バイト）。パッケージごとの値は `du -sm` の MiB（切り上げ）。
 
@@ -324,7 +349,7 @@ dev への配置（`sam deploy`・変更セットの実行）は費用がかか�
 | 圧縮（`docker save \| gzip -9`） | 253 MB | 13% | 3% |
 
 上限を非圧縮と圧縮のどちらで数えるかは確かめていない。どちらで数えても収まる。
-この見積もりを ECR 上の値と突き合わせてはいない。参考までに、#253 で別のイメージ（下の 1.54 GB のもの）を ECR に送ったときは 360 MB だった。中身が違うので、見積もりの確かさを示す値ではない。
+この見積もりを ECR 上の値と突き合わせてはいない。参考までに、「S2 の実測」で別のイメージ（下の 1.54 GB のもの）を ECR に送ったときは 360 MB だった。中身が違うので、見積もりの確かさを示す値ではない。
 レイヤの内訳は、土台の `python:3.12-slim` が 145 MB、`gcc` と `python3-dev` が 255 MB、依存（`uv sync`）が 318 MB、uv 本体が 45 MB。
 
 削れる見込みがあるもの:
@@ -338,19 +363,19 @@ dev への配置（`sam deploy`・変更セットの実行）は費用がかか�
 | `pytest` など dev の依存 | 2 MB 以上 | `uv sync` が dev のグループも入れている。`--no-dev` で外せる |
 
 依存で大きいのは `litellm`（85 MB）、`google`（32 MB）、`botocore`（25 MB）。どれもモデルの呼び出しに要る。`a2a-sdk` は 2 MB 未満で、ADK の A2A の受け口に要る。
-ビルドの仕組みで値が変わる点に注意する。#253 で、PR #449・#563（依存の変更）より前の `agent/Dockerfile` を BuildKit を使わない別の環境でビルドしたときは、非圧縮が 1.54 GB と出た（依存も違うので、差の全部がビルドの仕組みによるとは言えない。内訳は調べていない。uv のキャッシュ `/root/.cache` がレイヤに残ると増える。上の環境では 5 MB）。本番のビルド（#135）では、配置する環境と同じ仕組みで測り直す。
+ビルドの仕組みで値が変わる点に注意する。「S2 の実測」で、その後の依存の変更より前の `agent/Dockerfile` を BuildKit を使わない別の環境でビルドしたときは、非圧縮が 1.54 GB と出た（依存も違うので、差の全部がビルドの仕組みによるとは言えない。内訳は調べていない。uv のキャッシュ `/root/.cache` がレイヤに残ると増える。上の環境では 5 MB）。本番のビルドでは、配置する環境と同じ仕組みで測り直す。
 
-#### Lambda 用イメージ（#717、2026-10-15）
+#### Lambda 用イメージ（2026-10-15）
 
 `agent/Dockerfile.lambda`（公式の `public.ecr.aws/lambda/python:3.12` の 2 段。ビルド段だけ `gcc` と uv を持ち、実行段は依存と `dak_agent/`・`skills/`・`provider_skills/`・`profiles/`・`agent_config.yaml` だけ）を、上と同じ使い捨ての arm64 の環境でビルドした値。
-#848 の後のイメージには `agent_config.d/` も入る（`agent/Dockerfile.lambda` の `COPY agent_config.d`）。下の値はその前に測ったもの。
+今のイメージには `agent_config.d/` も入る（`agent/Dockerfile.lambda` の `COPY agent_config.d`）。下の値はその前に測ったもの。
 
 | 項目 | 値 | Lambda（10 GB）に対して |
 |---|---:|---:|
 | 非圧縮（`docker image inspect` の Size） | 986 MB | 10% |
 | 圧縮（`docker save \| gzip -1`） | 367 MB | 4% |
 
-- 削ったもの: `gcc`・`python3-dev`・uv 本体・dev の依存・`agent.json`（実行段に入らない）。ただし上の `agent/Dockerfile`（767 MB）より**大きい**。Lambda のベースイメージが `python:3.12-slim` より大きく、依存を `pip install --target` で入れるためと見られる（レイヤの内訳は測っていない）。上限には余裕があるので、削るのは #719 の実測でコールドスタートが問題になってからにする
+- 削ったもの: `gcc`・`python3-dev`・uv 本体・dev の依存・`agent.json`（実行段に入らない）。ただし上の `agent/Dockerfile`（767 MB）より**大きい**。Lambda のベースイメージが `python:3.12-slim` より大きく、依存を `pip install --target` で入れるためと見られる（レイヤの内訳は測っていない）。上限には余裕があるので、削るのは dev の実機の実測でコールドスタートが問題になってからにする
 - 読み取り専用: 実行段は `/tmp` 以外に書かない（`PYTHONDONTWRITEBYTECODE=1`）。統合テストは `read_only: true` + `tmpfs: /tmp` で動かす
 - 鍵: `env` に `api_key`・`secret`・`AKIA`・`token` を含む行は 0 件。`dak_agent/` と `agent_config.yaml` に `AKIA…` の形も 0 件（`ls -R` の名前の一致は、依存のモジュール名）
 
@@ -374,17 +399,17 @@ dev への配置（`sam deploy`・変更セットの実行）は費用がかか�
 
 ### 1 回あたりのトークン（仮定と実測）
 
-実測は下の「実用途の実測（#249）」の DAK の 3 回の平均（Claude Haiku 5.5。Luna ではないので、推論トークンの量はモデルで変わりうる）。
+実測は下の「実用途の実測」の DAK の 3 回の平均（Claude Haiku 5.5。Luna ではないので、推論トークンの量はモデルで変わりうる）。
 
 | | 入力（仮定） | 出力（推論を含む、仮定） | 入力（実測） | 出力（実測、うち推論） | 根拠 |
 |---|---:|---:|---:|---:|---|
 | 指示（手順 + 例） | 約 4.5k | — | 約 3.4k | — | 例を含む長めの指示を仮定（前の見積もりの値を据え置き）。実測は例の文書 17 項目を含む指示 |
 | 文書（15〜25 項目の JSON） | 約 4k | 約 4k | — | 約 1.8k（推論を除く） | 項目の数に比例すると仮定。実測は 18〜20 項目 |
-| G | 5k | 6k | 3.4k | 3.8k（2.0k） | 検査に落ちる確率を 30% とし、落ちたら 1 回作り直す（#140）。実測では基準線の 3 回とも 1 回目で通り、DAK でも作り直しは起きなかった |
+| G | 5k | 6k | 3.4k | 3.8k（2.0k） | 検査に落ちる確率を 30% とし、落ちたら 1 回作り直す。実測では基準線の 3 回とも 1 回目で通り、DAK でも作り直しは起きなかった |
 | E | 10k（半分はキャッシュ） | 5k | 11.6k（2 回の呼び出しの合計、キャッシュ 0） | 4.2k（1.9k） | 修正後の文書を丸ごと返す（保守的な仮定）。実測はツール 1 回 + 最終応答の 2 呼び出し |
 | Q | 5.3k | 0.8k | 5.0k | 0.3k（0.1k） | |
 
-### 最小の呼び出しの上乗せ（実 LLM の実測、#248、2026-10-09）
+### 最小の呼び出しの上乗せ（実 LLM の実測、2026-10-09）
 
 `tests/integration/test_smoke_real_llm.py::test_minimal_overhead_matches_direct_call` で、同じ指示・入力・出力スキーマを、LiteLLM で直接 1 回と、DAK の最小の呼び出し（`dak:instruction` / `dak:output_schema` / `dak:tools: []`）で 1 回呼び、モデルが返した usage を比べた。
 モデルは Bedrock の Claude Haiku 4.5（`bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0`、us-east-1）。Luna ではないので、トークンの数は上の単価表にそのまま当てはまらない。2 回測って 2 回とも同じ値だった。
@@ -400,7 +425,7 @@ DAK 経由には `dak:max_llm_calls: 1` も付けた。出力スキーマに合�
 エージェントは統合スタックではなく単独で起動し、MCP サーバは置かなかった（`dak:tools: []` なので使わない）。
 回し方は `CLOUD_MODEL_NAME=bedrock/… ./scripts/smoke_cloud_llm.sh`（Ollama なら `./scripts/smoke_local_llm.sh`）。結果は pytest の出力に JSON で出る。
 
-### 実用途の実測（#249、2026-10-26）
+### 実用途の実測（2026-10-26）
 
 §1 の使い方（G / E / Q）を、架空の依頼 3 本（イベント運営の進行表。JSON で 15〜25 項目）で 3 回ずつ、基準線と DAK で呼んだ。
 
@@ -436,21 +461,21 @@ DAK 経由には `dak:max_llm_calls: 1` も付けた。出力スキーマに合�
 | 要因 | 1 回あたりの差（DAK − 基準線、3 回の平均） | 1 セッションの差 | 説明 |
 |---|---|---:|---|
 | LLM の呼び出し回数 | G 0 / E 0 / Q 0 | 0 回（どちらも 41 回） | 作り直しは 18 回とも起きなかった（基準線も 1 回目で通った）。Meta-LLM も呼ばれない |
-| 入力トークン | G +20 / E −228 / Q +20 | −1,860 | G・Q の +20 は ADK がどのエージェントの指示にも足す 1 行（§2、#248 の +16 と同じもの）。E の −228 は、ツールがあると ADK が構造化出力の指定の代わりに `set_model_response` のツールを足すため（リクエストの形が違う。下の「スキーマ」の行）|
+| 入力トークン | G +20 / E −228 / Q +20 | −1,860 | G・Q の +20 は ADK がどのエージェントの指示にも足す 1 行（§2、「最小の呼び出しの上乗せ」の +16 と同じもの）。E の −228 は、ツールがあると ADK が構造化出力の指定の代わりに `set_model_response` のツールを足すため（リクエストの形が違う。下の「スキーマ」の行）|
 | 出力トークン（推論） | G −1,648 / E +358 / Q −59 | +759 | リクエストの形が同じ G・Q でも両方向にぶれる。モデルの推論の量のばらつきで、DAK が足したものではない（3 回では分けきれない）|
 | 出力トークン（推論以外） | G −49 / E +251 / Q −15 | +2,158 | E の +251 は回ごとに +26 / +421 / +307。大きい 2 回は、DAK の応答にスキーマに無い項目（`status`・`warnings` など）が足された回（下の「スキーマ」）で、スキーマに合った 1 回は +26。足された項目が差の大半と見ているが、3 回では確かめきれない |
-| キャッシュ読み | すべて 0 | 0 | どちらもキャッシュの印を付けていない（DAK は既定でキャッシュを有効にしない、#94。基準線の LiteLLM も付けない）。指示の 3.4k トークンは毎回同じなので、効かせれば両方とも下がる（§6）|
-| 所要時間（LLM 以外） | 1 回 0.1〜0.5 秒。起動後の最初の 1 回だけ 13.5 秒 | — | 最初の 1 回は DAK のプロセスの準備（遅延読み込みなど）。Lambda では Init と最初の呼び出しに当たる（§3 の S1 の実測、#135）|
-| スキーマ | E で DAK は 3 回中 2 回、スキーマに合わない応答をそのまま返した | — | ツールと出力スキーマを一緒に使うと、ADK は最終応答を `set_model_response` のツール呼び出しで返させ、API 側でスキーマが強制されない。DAK の検査（`agent/dak_agent/adaptive_agent.py` の `_retry_on_inspection_failure`）はツール呼び出しを含む応答を検査しないので、作り直しも起きない。基準線は API の構造化出力で 3 回とも合った。**#1001** で直す |
+| キャッシュ読み | すべて 0 | 0 | どちらもキャッシュの印を付けていない（DAK は既定でキャッシュを有効にしない。基準線の LiteLLM も付けない）。指示の 3.4k トークンは毎回同じなので、効かせれば両方とも下がる（§6）|
+| 所要時間（LLM 以外） | 1 回 0.1〜0.5 秒。起動後の最初の 1 回だけ 13.5 秒 | — | 最初の 1 回は DAK のプロセスの準備（遅延読み込みなど）。Lambda では Init と最初の呼び出しに当たる（§3 の S1 の実測）|
+| スキーマ | E で DAK は 3 回中 2 回、スキーマに合わない応答をそのまま返した | — | ツールと出力スキーマを一緒に使うと、ADK は最終応答を `set_model_response` のツール呼び出しで返させ、API 側でスキーマが強制されない。DAK の検査（`agent/dak_agent/adaptive_agent.py` の `_retry_on_inspection_failure`）はツール呼び出しを含む応答を検査しないので、作り直しも起きない。基準線は API の構造化出力で 3 回とも合った。§5 の 8 で直す |
 
-費用の差は、Haiku 5.5 の実費で 1 セッション +0.0013 USD（+2.8%）、Luna の単価に当てると +0.0031 USD（+3.0%。うち入力 −0.0004、推論 +0.0009、推論以外の出力 +0.0026）。推論以外の出力の差の大半は #1001 の不具合でスキーマに無い項目が足された回のものと見ている。直した後にこの差が消えるかは未実測。
+費用の差は、Haiku 5.5 の実費で 1 セッション +0.0013 USD（+2.8%）、Luna の単価に当てると +0.0031 USD（+3.0%。うち入力 −0.0004、推論 +0.0009、推論以外の出力 +0.0026）。推論以外の出力の差の大半は上の「スキーマ」の行の不具合でスキーマに無い項目が足された回のものと見ている。直した後にこの差が消えるかは未実測。
 
 ### 1 セッションあたり（G 1 回 + E 10 回 + Q 20 回）
 
 | 方式 | 見積もり（Luna、仮定のトークン） | 実測（Haiku 5.5 の実費） | 実測のトークンに Luna の単価を当てた値 | 備考 |
 |---|---:|---:|---:|---|
 | 基準線: LLM を直接呼び、自前で再試行 | 約 0.13 USD（約 19 円） | 0.046 USD | 0.102 USD（約 15 円） | |
-| **DAK（#137 / #136 / #140 / #94 の後）** | **約 0.13 USD（約 19 円）** | **0.047 USD** | **0.105 USD（約 16 円）** | 基準線との差は +2.8%（Haiku 5.5）/ +3.0%（Luna の単価）。LLM の呼び出し回数は同じ。要因は上の「基準線との差の要因」 |
+| **DAK（§5 の 2・3・5 とプロンプトキャッシュの評価の後）** | **約 0.13 USD（約 19 円）** | **0.047 USD** | **0.105 USD（約 16 円）** | 基準線との差は +2.8%（Haiku 5.5）/ +3.0%（Luna の単価）。LLM の呼び出し回数は同じ。要因は上の「基準線との差の要因」 |
 | 今の DAK（参考、最初の見積もり） | 約 0.24〜0.37 USD | — | — | 検査をツールで往復し、ツールの定義を毎回載せた場合。0.37 はキャッシュが効かない場合 |
 
 1 USD = 150 円で換算した。実測の E はツールを使う修正（呼び出し元の MCP を 1 回呼ぶ）なので、見積もりの「ツールを使う修正（オプション）」の分も含む。自前のループで書いた基準線と比べて、呼び出し回数の差は出なかった。
@@ -458,7 +483,7 @@ DAK 経由には `dak:max_llm_calls: 1` も付けた。出力スキーマに合�
 
 ### 月額（DAK、LLM + 実行環境）
 
-1 セッションあたりの DAK の呼び出しは 31 回（LLM の呼び出しは 41 回）。S1 の実行時間は、1.5 GB のメモリで 1 回平均 8.3 秒とした（#249 の DAK の所要の平均 G 21.4 秒、E 17.5 秒、Q 3.1 秒の加重平均。ホストでの値で、Lambda のコールドスタートは含まない）。前の見積もりは 29 秒（G 90 秒、E 60 秒、Q 10 秒の仮定）。
+1 セッションあたりの DAK の呼び出しは 31 回（LLM の呼び出しは 41 回）。S1 の実行時間は、1.5 GB のメモリで 1 回平均 8.3 秒とした（「実用途の実測」の DAK の所要の平均 G 21.4 秒、E 17.5 秒、Q 3.1 秒の加重平均。ホストでの値で、Lambda のコールドスタートは含まない）。前の見積もりは 29 秒（G 90 秒、E 60 秒、Q 10 秒の仮定）。
 LLM は実測のトークン（DAK、1 セッション 0.105 USD）に Luna の単価を当てた値。括弧内は Haiku 5.5 の実費（1 セッション 0.047 USD）。
 
 | 規模 | セッション / 月 | LLM | S1 Lambda | S2 AgentCore | 合計（S1） |
@@ -472,13 +497,13 @@ LLM は実測のトークン（DAK、1 セッション 0.105 USD）に Luna の�
 - S2 の見積もり: CPU は 1 vCPU を 2 秒、メモリは 1.5 GB を（29 秒 + アイドル 120 秒）とした。S2 は使わないと決めた（§6）ので、実測の所要では計算し直していない。
 - 固定費は小さい。ECR（約 1 GB）で 0.1 USD、短期保持のログで 1 USD 未満。IAM ロールで Bedrock を呼ぶので、Secrets Manager も増えない。
 - 足していないもの: 無料枠。AgentCore Memory（1,000 イベントあたり 0.25 USD。L では月約 19 USD になるので使わない）。常時稼働の DB。
-- **費用の上限は構成で決まる。** 呼び出し元の 1 日の回数制限と、1 回の上限（#134）を掛けたものが、最悪の場合の月額になる。
+- **費用の上限は構成で決まる。** 呼び出し元の 1 日の回数制限と、1 回の上限を掛けたものが、最悪の場合の月額になる。
 
-### message threads の実測（#1075、2026-11-28）
+### message threads の実測（2026-11-28）
 
 `DAK_ANTHROPIC_MESSAGE_THREADS=true`（Anthropic の message threads。設計は `docs/design/anthropic-message-threads.md`）の有無で、同じ質問を比べた。ツールを使うターンの 2 回目以降の要求は、有効なら `system` と `tools` を送らず、新しいメッセージだけを送る。
 
-- **回し方（#249 と同じ点）**: モデルは `anthropic/claude-haiku-5-5`（単価は入力 0.10 / 出力 0.50 USD / 100 万トークン）。DAK を単独起動した（uvicorn、SQLite のセッション。Lambda ではない）。どちらの設定も同じ記録用の中継を通して Messages API を呼び、中継が 1 呼び出しごとの要求の本文の大きさ（バイト）・`thread` の種類・usage・時間・HTTP の状態を記録した。架空のイベント運営の進行表で G / E / Q を各 3 回（指示は約 3.4k トークン）。呼び出しは `dak:instruction` / `dak:output_schema` / `dak:inspection: {"json_schema": …}`、G と Q は `dak:tools: []`、E は `dak:tools: {"mcp_servers": [模擬の MCP]}`。
+- **回し方（「実用途の実測」と同じ点）**: モデルは `anthropic/claude-haiku-5-5`（単価は入力 0.10 / 出力 0.50 USD / 100 万トークン）。DAK を単独起動した（uvicorn、SQLite のセッション。Lambda ではない）。どちらの設定も同じ記録用の中継を通して Messages API を呼び、中継が 1 呼び出しごとの要求の本文の大きさ（バイト）・`thread` の種類・usage・時間・HTTP の状態を記録した。架空のイベント運営の進行表で G / E / Q を各 3 回（指示は約 3.4k トークン）。呼び出しは `dak:instruction` / `dak:output_schema` / `dak:inspection: {"json_schema": …}`、G と Q は `dak:tools: []`、E は `dak:tools: {"mcp_servers": [模擬の MCP]}`。
 - **違う点**: 基準線（LiteLLM の直接呼び出し）は測らず、設定の有無だけを比べた。設定ありと設定なしの 2 つの DAK（別ポート）を同時に起動し、質問ごとに交互に呼んだ。DAK は 2026-11-28 時点の main。E の模擬 MCP は部屋の空きを 1 部屋ずつ返す。質問は「長いツールループ（L）」を足した: 模擬 MCP の `next_booth` が 1 件の記録と次のトークンを返し、前の結果が無いと次の呼び出しが作れないので、モデルは並列に呼べず 12 回を順に呼ぶ（LLM の呼び出しは 13 回）。
 - **数え方**: 表は 3 回の平均。「要求の大きさ」は中継が受けた本文のバイト数で、1 ターン内の全呼び出しの合計と最大。入力・出力・キャッシュ読みは Anthropic が返した usage の値の、1 ターン内の全呼び出しの合計。「呼び出し」は 1 回の LLM 呼び出しの時間の平均（1 呼び出しあたり）、「所要」は呼び出し元から見た 1 ターンの時間。最初のトークンまでの時間は測っていない（呼び出しは非ストリーミングで、時間は応答が揃うまで）。
 - 費用: 表の 18 + 6 回（約 0.056 USD）に、準備の試し・やり直し・ストリーミングを足して 147 呼び出しで約 0.078 USD（上限 0.5 USD の内）。
@@ -498,7 +523,7 @@ LLM は実測のトークン（DAK、1 セッション 0.105 USD）に Luna の�
 
 - **要求の大きさは、2 回以上呼ぶターンで大きく下がる。** L は合計 65,417 → 8,054 バイト（−88%）。2 回目以降の要求は 490〜501 バイトで、ツールの結果のぶんだけ（設定なしは 2.5k → 8.0k バイトと伸びる）。E も、2 回呼んだ回で比べると 24.9k → 12.8k バイト（約 −49%。3 回呼んだ 1 回が合計と平均を押し上げている）。呼び出し 1 回で終わる G と Q は create の `thread` の欄ぶんの +27 バイトだけ増える。
 - **入力トークンは下がらない。** L は 26,536 で全く同じ。continue でも usage の `input_tokens` はスレッド全体のぶんを数える（L の 2 回目以降は 1,245 → 2,990 と、設定なしの値と一致した）。キャッシュ読みはどちらも 0（キャッシュの印を付けていない）。usage から出した 1 ターンの費用（上の単価）は、G 0.00203 → 0.00218 USD（+8%）、E 0.00339 → 0.00423 USD（+25%）、Q 0.000266 → 0.000252 USD（−5%）、L 0.00318 → 0.00315 USD（−1%）。入力トークンが同じ G・Q・L の差は出力トークンの差だけ。E の差は入力（設定ありの 1 回が 3 回呼んだ）と出力（長い出力の回があった）の両方で、増えた額の約 6 割が出力。どれも 3 回では設定の影響とばらつきを分けきれず、設定で費用がはっきり下がる・上がるとは言えない。請求額そのものは確かめていない。
-- **1 呼び出しの時間と 1 ターンの所要も変わらない**（最初のトークンまでの時間は測っていない）。L は 1 呼び出し 0.83 秒、所要 11.4 → 11.3 秒。要求の本文が小さくなったことによる短縮は、この回線では 0.01 秒の桁にも出なかった。G の「所要」の差（18.0 → 15.7 秒）は呼び出しの時間の差ではない（原因は確かめていない。質問ごとに設定なしを先に呼んだので、その DAK の側の 1 回目の準備が入った、と見ている）。呼び出しの時間は同じ（15.4 → 15.6 秒。#249 の「所要時間（LLM 以外）」と同じもの）。E の差（19.0 → 24.1 秒）は、設定ありの 1 回が 3 回呼び（出力 3.5k + 3.6k トークン）、別の 1 回の出力が 6.3k トークンと長かったためで、モデルの出力量のばらつきと見ている（3 回では分けきれない）。
+- **1 呼び出しの時間と 1 ターンの所要も変わらない**（最初のトークンまでの時間は測っていない）。L は 1 呼び出し 0.83 秒、所要 11.4 → 11.3 秒。要求の本文が小さくなったことによる短縮は、この回線では 0.01 秒の桁にも出なかった。G の「所要」の差（18.0 → 15.7 秒）は呼び出しの時間の差ではない（原因は確かめていない。質問ごとに設定なしを先に呼んだので、その DAK の側の 1 回目の準備が入った、と見ている）。呼び出しの時間は同じ（15.4 → 15.6 秒。「実用途の実測」の「所要時間（LLM 以外）」と同じもの）。E の差（19.0 → 24.1 秒）は、設定ありの 1 回が 3 回呼び（出力 3.5k + 3.6k トークン）、別の 1 回の出力が 6.3k トークンと長かったためで、モデルの出力量のばらつきと見ている（3 回では分けきれない）。
 - **continue が 404 になった回数は 0。** 全 147 呼び出し（準備の試しとやり直しを含む）が 200 だった。continue は 55 回（表の回は E 4・L 36、ストリーミング 12、やり直しの回 3）。ただし失効の 404（スレッドが一定時間で消える）は、測った間隔が数秒なので**起きていない・起こしていない**。失効後の送り直しはテスト（`agent/tests/test_harness.py` の `test_message_thread_expired_is_sent_again_whole_as_create`）で見るだけで、実 API では未確認。
 - **実 API の受理**（設計文書 8 章で未検証だったもの）: `thread` の欄と beta header の付いた create、`system` と `tools` を外し `tool_result` だけを送る continue を、実 API が受けた（55 回とも 200、`msg_…` の id で続いた）。応答に `thread` を使ったことを示す欄があるかは見ていない。
 
@@ -513,34 +538,34 @@ LLM は実測のトークン（DAK、1 セッション 0.105 USD）に Luna の�
 - 外す案の理由: 上の費用・時間の改善が無いので、保守するコード（`ThreadingLiteLLMClient` など）に見合わないと見るなら外す。
 - 見直す条件: thread のトークンがキャッシュ読みの単価で数えられるなど、請求か時間で差が出るとき。測るなら、キャッシュの印を付けた設定ありと、請求額（usage でなく）で比べる。
 
-## 5. PBI（#131 の派生）
+## 5. 直す作業
 
-| 順 | PBI | 内容 |
-|---|---|---|
-| 1 | #133 | セッションごとの有効スキル・モード・指示（混線の不具合）|
-| 2 | #137 | 指示と出力スキーマを、呼び出しごとに指定する（書式は [call_config.md](call_config.md)）|
-| 3 | #136 | ツールを、呼び出しごとに選ぶ（なし・一部・呼び出し元の MCP）|
-| 4 | #139 | 最小の呼び出しの上乗せが 0 であることを、CI で保証する |
-| 5 | #134 / #140 / #138 | 上限、検査と再試行、モデルの選択を、呼び出しごとに指定する |
-| 6 | #132 | 実用途で実測し、直接呼び出しとの差を要因ごとに説明する |
-| 並行 | #141 | AgentCore Runtime と Lambda の実現性を実機で確かめ、実行環境を選ぶ（DAK の改修とは独立）|
-| 7 | #135 | AWS のサーバレス環境に配置する。#141 で Lambda（S1）に決めた。#141 で残ったこと: 起動を Init の上限 10 秒に収める、結果の受け取り方（#716 で決定: Event + ポーリング）、別の Lambda からの IAM 認証の呼び出し（#719 で確認済み）、読み取り専用のルートファイルシステムの扱い（`agent.json` をビルド時に作る、`uv run` を使わない）を引き継ぐか決める、呼び出しごとのセッションなら `/tmp` の SQLite を外せるか決める |
-| 8 | #1001 | ツールと出力スキーマを一緒に使っても、スキーマと検査が効くようにする（#132 の実測 #249 で見つかった差）|
+| 順 | 内容 |
+|---|---|
+| 1 | セッションごとの有効スキル・モード・指示（混線の不具合）|
+| 2 | 指示と出力スキーマを、呼び出しごとに指定する（書式は [call_config.md](call_config.md)）|
+| 3 | ツールを、呼び出しごとに選ぶ（なし・一部・呼び出し元の MCP）|
+| 4 | 最小の呼び出しの上乗せが 0 であることを、CI で保証する |
+| 5 | 上限、検査と再試行、モデルの選択を、呼び出しごとに指定する |
+| 6 | 実用途で実測し、直接呼び出しとの差を要因ごとに説明する |
+| 並行 | AgentCore Runtime と Lambda の実現性を実機で確かめ、実行環境を選ぶ（DAK の改修とは独立）|
+| 7 | AWS のサーバレス環境に配置する。「並行」の検証で Lambda（S1）に決めた。その検証で残ったこと: 起動を Init の上限 10 秒に収める、結果の受け取り方（決定: Event + ポーリング）、別の Lambda からの IAM 認証の呼び出し（§3 の「dev での実機の確認」で確認済み）、読み取り専用のルートファイルシステムの扱い（`agent.json` をビルド時に作る、`uv run` を使わない）を引き継ぐか決める、呼び出しごとのセッションなら `/tmp` の SQLite を外せるか決める |
+| 8 | ツールと出力スキーマを一緒に使っても、スキーマと検査が効くようにする（6 の実測で見つかった差。§4 の「実用途の実測」）|
 
 ## 6. 決定事項と未決事項
 
 | 論点 | 状態 | 内容 |
 |---|---|---|
 | データの所在 | **決定（2026-09-21）** | Global CRIS を許可する（モデルの経路がもともと Global のため）|
-| 実行環境 | **決定（2026-10-08）** | Lambda（S1）を選んだ（#254）。比較は下の表。AgentCore Runtime のイメージの上限 2 GB（引き上げ不可）は、今のイメージ（767 MB・圧縮 253 MB、#251）では問題にならなかった |
-| 費用の上限 | 未決 | 1 日 N 回 × 1 回の上限（#134）が、最悪の場合の月額になる |
-| ツールあり + 出力スキーマの検査 | 未決（#1001） | ツールと出力スキーマを一緒に使うと、スキーマに合わない応答が検査されずに返る（#249 の E で 3 回中 2 回）。直すまで、ツールを使う修正では呼び出し元が応答を検査し直す |
-| Luna での実測 | 未実測 | #249 は Claude Haiku 5.5 で測った。Luna の生成時間（API Gateway の 30 秒）、推論トークンの量、Responses 経路のキャッシュは見積もりのまま |
-| プロンプトキャッシュ | 未決 | #249 では基準線も DAK もキャッシュ読みが 0（どちらもキャッシュの印を付けない）。指示は毎回同じなので、効かせれば両方の入力の費用が下がる。経路ごとに有効にするかは #94 の結果（既定では有効にしない）のまま |
+| 実行環境 | **決定（2026-10-08）** | Lambda（S1）を選んだ。比較は下の表。AgentCore Runtime のイメージの上限 2 GB（引き上げ不可）は、今のイメージ（767 MB・圧縮 253 MB）では問題にならなかった |
+| 費用の上限 | 未決 | 1 日 N 回 × 1 回の上限が、最悪の場合の月額になる |
+| ツールあり + 出力スキーマの検査 | 未決（§5 の 8） | ツールと出力スキーマを一緒に使うと、スキーマに合わない応答が検査されずに返る（「実用途の実測」の E で 3 回中 2 回）。直すまで、ツールを使う修正では呼び出し元が応答を検査し直す |
+| Luna での実測 | 未実測 | 「実用途の実測」は Claude Haiku 5.5 で測った。Luna の生成時間（API Gateway の 30 秒）、推論トークンの量、Responses 経路のキャッシュは見積もりのまま |
+| プロンプトキャッシュ | 未決 | 「実用途の実測」では基準線も DAK もキャッシュ読みが 0（どちらもキャッシュの印を付けない）。指示は毎回同じなので、効かせれば両方の入力の費用が下がる。経路ごとに有効にするかは `docs/design/prompt_cache_evaluation.md` の結果（既定では有効にしない）のまま |
 
-### 実行環境の比較（#141、2026-10-08）
+### 実行環境の比較（2026-10-08）
 
-#252（S1）と #253（S2）の実測、#251 のイメージの大きさによる。各数値は 1 回の測定で、詳しくは §3。
+§3 の S1 と S2 の実測、イメージの大きさによる。各数値は 1 回の測定で、詳しくは §3。
 
 | 観点 | S1: Lambda | S2: AgentCore Runtime |
 |---|---|---|
@@ -551,9 +576,9 @@ LLM は実測のトークン（DAK、1 セッション 0.105 USD）に Luna の�
 | 30 秒を超えるターン | 同期 `Invoke` で 379 秒まで受け取れた（上限 15 分）。非同期 Event は応答を返さず、失敗時に最大 2 回再試行する（二重実行になりうる。未実測） | 同期とストリーミングで 120 秒まで受け取れた（上限は同期 15 分、ストリーミング 60 分、非同期ジョブ 8 時間） |
 | 状態 | 実行中は別のコンテナが受けるとセッションが見えない | セッション ID ごとに別のプロセス。アイドルで回収される |
 | 呼び出しの認証 | IAM（`lambda:InvokeFunction`）で許可と拒否を確かめた | SigV4（`InvokeAgentRuntime`）で許可と拒否を確かめた |
-| 別の Lambda から | 成功（#719。`Event` + ポーリング） | 未実施 |
+| 別の Lambda から | 成功（`Event` + ポーリング） | 未実施 |
 | 配置の権限 | 関数の名前で絞れる | 作成の中のエンドポイントとワークロード ID が名前の決まる前に評価され、名前だけでは絞れない。アカウントで初回にサービスにリンクされたロールが要る |
 | 費用 | §4 の見積もりで月 300 セッションなら 6.7 USD | 未計測（Lambda に決めたので測らない）。§4 の見積もりで 10.5 USD |
 | 呼び出し元との相性 | 呼び出し元が Lambda なら同じ仕組みで配置・運用できる | A2A の task をそのまま使える |
 
-Lambda を選んだ理由（#254）: 呼び出し元が Lambda で、1 回の呼び出しを「上限つき・状態を持たない」ものにする方針（§3 共通）なら、S2 のセッションや非同期ジョブの利点を使わない。今の DAK の入口のまま動き、x86 も選べ、費用の見積もりも低い。2 GB の懸念は今は当たらないので、ストリーミングや 15 分を超えるジョブが要るときは S2 に移せる。
+Lambda を選んだ理由: 呼び出し元が Lambda で、1 回の呼び出しを「上限つき・状態を持たない」ものにする方針（§3 共通）なら、S2 のセッションや非同期ジョブの利点を使わない。今の DAK の入口のまま動き、x86 も選べ、費用の見積もりも低い。2 GB の懸念は今は当たらないので、ストリーミングや 15 分を超えるジョブが要るときは S2 に移せる。

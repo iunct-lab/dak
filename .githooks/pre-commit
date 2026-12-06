@@ -1,5 +1,5 @@
 #!/bin/sh
-# ステージした差分に鍵の値が無いかを gitleaks で確かめる（#289）。
+# ステージした差分に鍵の値が無いかを gitleaks で確かめる。
 # 有効化: git config core.hooksPath .githooks
 if ! command -v gitleaks >/dev/null 2>&1; then
   echo "pre-commit: gitleaks が見つからないのでコミットを止めました。" >&2

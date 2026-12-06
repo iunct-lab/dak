@@ -1209,9 +1209,13 @@ def apply_message_thread(callback_context, llm_request, settings, changed: bool)
 
 
 def _is_call_turn(content) -> bool:
+    """A model turn that calls tools: at least one function_call and no
+    function_response. Text and thought parts beside the calls do not exclude
+    it (Claude and others say something and call a tool in the same turn); the
+    fourth pass folds them away together with the pair."""
     parts = content.parts or []
     return (content.role == "model" and any(p.function_call for p in parts)
-            and all(p.function_call or p.thought for p in parts))
+            and not any(p.function_response for p in parts))
 
 
 def _is_response_turn(content) -> bool:
@@ -1228,13 +1232,29 @@ def _answers(call_turn, response_turn) -> bool:
     return calls == answers
 
 
+_FOLD_MARKER_TEMPLATE = "[{n} earlier tool calls omitted]"
+_FOLD_MARKER_RE = re.compile(r"^\[(\d+) earlier tool calls omitted\]$")
+
+
+def _fold_marker_count(part) -> Optional[int]:
+    """The count a fold marker part carries, or None for any other part."""
+    if not part.text or part.thought:
+        return None
+    match = _FOLD_MARKER_RE.match(part.text)
+    return int(match.group(1)) if match else None
+
+
 def _fold_tool_pairs(contents: list, protected_from: int, total: int, budget_tokens: int):
     """Fourth pass of `fit_request_to_budget`: remove the oldest tool-call turn
     plus its response turn as a pair (so no call is left without its response)
     until the request fits, and note how many calls went in one text part
     appended to the first user turn (a separate turn would put two user turns
-    in a row, which Gemini / Anthropic reject or merge). Returns (total, folded)."""
-    marker_tokens = estimate_tokens("[999 earlier tool calls omitted]")
+    in a row, which Gemini / Anthropic reject or merge). A request folded
+    before (the size retry runs this pass again on the same request) keeps a
+    single marker: the earlier marker, the last part of that same turn, is
+    replaced by one that carries the sum. Returns (total, folded); `folded` counts this call's
+    folds only."""
+    marker_tokens = estimate_tokens(_FOLD_MARKER_TEMPLATE.format(n=999))
     kept, folded, index = [], 0, 0
     while index < len(contents):
         if (index + 1 < protected_from and total + marker_tokens > budget_tokens
@@ -1248,17 +1268,24 @@ def _fold_tool_pairs(contents: list, protected_from: int, total: int, budget_tok
         index += 1
     if not folded:
         return total, 0
-    marker = types.Part(text=f"[{folded} earlier tool calls omitted]")
     unprotected = len(kept) - (len(contents) - protected_from)  # never touch the newest turns
     first_user = next((i for i, c in enumerate(kept[:unprotected])
                        if c.role == "user" and any(p.text for p in c.parts or [])), None)
     if first_user is None and kept and kept[0].role == "user" and unprotected > 0:
         first_user = 0  # no text turn: still join the leading user turn rather than add a second one
     if first_user is None:
-        kept.insert(0, types.Content(role="user", parts=[marker]))
+        kept.insert(0, types.Content(role="user", parts=[types.Part(text=_FOLD_MARKER_TEMPLATE.format(n=folded))]))
+        marker = kept[0].parts[0]
     else:
-        old = kept[first_user]
-        kept[first_user] = types.Content(role="user", parts=[*(old.parts or []), marker])
+        # An earlier fold of this request left its marker here, as the last part: the same
+        # turn is chosen again. Only that part is read as a marker; a text that merely looks
+        # like one anywhere else is the user's and stays as it is.
+        parts = list(kept[first_user].parts or [])
+        earlier = _fold_marker_count(parts[-1]) if parts else None
+        if earlier is not None:
+            total -= _part_tokens(parts.pop())
+        marker = types.Part(text=_FOLD_MARKER_TEMPLATE.format(n=folded + (earlier or 0)))
+        kept[first_user] = types.Content(role="user", parts=[*parts, marker])
     contents[:] = kept
     return total + _part_tokens(marker), folded
 
