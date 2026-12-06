@@ -1,6 +1,6 @@
 """dak-cli acp E2E: the official ACP client (acp.spawn_agent_process) starts
 `dak-cli acp` the way an editor does and talks to the test agent through it
-(PBI #314, docs/architecture/acp_adapter.md)."""
+(docs/architecture/acp_adapter.md)."""
 import asyncio
 import json
 import os
@@ -111,7 +111,8 @@ def _write_file_script(fake_llm, name, *after):
 def written():
     """An empty file under the git-ignored tests/integration/artifacts/ that write_file overwrites
     (mcp-server writes into the repo, mounted at /projects). Made here: a file the container creates
-    belongs to its user, and the host may not read or remove it. In a directory: #543."""
+    belongs to its user, and the host may not read or remove it. In a directory, because
+    write_file once failed on a bare file name."""
     name = f"tests/integration/artifacts/acp_{uuid.uuid4().hex[:8]}.txt"
     path = os.path.join(REPO_ROOT, name)
     os.makedirs(os.path.dirname(path), exist_ok=True)

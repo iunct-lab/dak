@@ -184,7 +184,7 @@ class DakAcpAgent(Agent):
 
     async def _ask(self, session_id, client, turn) -> bool:
         """Ask about the first pending approval and answer it through /approvals
-        (the reply answers the others of the same turn with reject, #406).
+        (the reply answers the others of the same turn with reject).
         True when the pending list is worth reading again."""
         pending = [p for p in await asyncio.to_thread(client.list_approvals, client.session_id)
                    if p["kind"] == "approval"]

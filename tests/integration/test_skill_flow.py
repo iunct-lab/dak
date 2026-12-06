@@ -19,12 +19,12 @@ def _exec(service: str, *command: str) -> str:
 
 
 def test_agent_uses_modern_mcp_protocol():
-    # MCP 2026-07-28 (#629): ADK tries server/discover first, so the skill flow below runs session-less
+    # MCP 2026-07-28: ADK tries server/discover first, so the skill flow below runs session-less
     assert _exec("agent", "printenv", "ADK_ENABLE_MCP_MODERN_PROTOCOL") == "1"
 
 
 def test_mcp_server_speaks_mcp2():
-    # the other end is the mcp 2.x mcp-server (#211); its image keeps mcp in /app/.venv
+    # the other end is the mcp 2.x mcp-server; its image keeps mcp in /app/.venv
     version = _exec("mcp-server", ".venv/bin/python", "-c",
                     "import importlib.metadata as m; print(m.version('mcp'))")
     assert version.startswith("2."), version

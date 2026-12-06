@@ -1,5 +1,5 @@
 services:
-  # tests/integration/test_mcp_modern_client.py (#325): an agent on the pre-2026 MCP
+  # tests/integration/test_mcp_modern_client.py: an agent on the pre-2026 MCP
   # session (ADK's MCP_MODERN_PROTOCOL off; agent/Dockerfile turns it on) and a
   # 2026-07-28 client use the same mcp-server at once.
   agent-legacy-mcp:

@@ -1,12 +1,12 @@
 # CLI の単発呼び出し契約（stdin・出力形式・exit code）
 
-PBI #17。外部のシステム（シェルスクリプト、CI、別のエージェント）が `dak-cli` を 1 回呼んで、
+外部のシステム（シェルスクリプト、CI、別のエージェント）が `dak-cli` を 1 回呼んで、
 応答と失敗を機械的に見分けられるようにするための契約を決める。この文書は設計の判断までを扱い、
 `cli/src/main.py` の変更は含まない（実装は別の PBI）。
 
-- §1 現状（#256）
-- §2 stdin・出力形式・exit code の比較と決定（#256）
-- §3 非対話の承認、既存の `run` / `chat` との関係、呼び出しごとの設定の結果の形との整合（#257）
+- §1 現状
+- §2 stdin・出力形式・exit code の比較と決定
+- §3 非対話の承認、既存の `run` / `chat` との関係、呼び出しごとの設定の結果の形との整合
 
 用語:
 
@@ -170,7 +170,7 @@ PBI #17。外部のシステム（シェルスクリプト、CI、別のエー�
 ### 3-1. 現状: 非対話で確認に当たると、保留を残して exit 0
 
 - 確認の要るツールかどうかは agent 側の `PermissionPlugin`（`agent/dak_agent/permission.py`）の規則で決まる。既定の規則（`DEFAULT_RULES`、`permission.py:156-175`）は、既定の MCP サーバのツールを `ask`（読み取りと読み取り専用の `git` だけ `allow`、`rm -rf` と `git push --force` は `deny`）、agent の中のツールと、呼び出し元が `dak:tools` で渡した MCP サーバのツールを `allow` にする。運用者は `agent_config.yaml` の `permissions:` で上書きできる（`load_rules`、`permission.py:265`）
-  - Task #257 の本文が前提にしていた「`agent/dak_agent/agent.py:45` で MCP は既定 `require_confirmation=True`」は今のコードと違う。`agent.py` は `require_confirmation` を付けず、コメントで「allow / ask / deny は `PermissionPlugin` が決める」と書いている（`agent.py:44-45`）
+  - `agent.py` は MCP のツールセットに `require_confirmation` を付けず、コメントで「allow / ask / deny は `PermissionPlugin` が決める」と書いている（`agent.py:44-45`）
 - ターンが確認で止まると、`AgentClient._needs_approval`（`cli/src/client.py:18-35`）が ADK のイベントから**最初の 1 件**の確認を `{"status": "needs_approval", "tool_call": {...}}` にする
 - `run` と `chat` は同じ `_answer_approvals`（`cli/src/main.py:59-77`）で `typer.confirm` を出し、答えを `POST /approvals/{id}/reply` で送る。答えた後に次の確認が来れば繰り返す
 - stdin が端末でない（EOF）と `typer.confirm` が `click.Abort` を投げ、`run` はそれを `Error: ` として飲み込み exit 0 で終わる（§1 の表）。**reply は送られず、agent 側に確認が保留のまま残る**。保留は `DAK_APPROVAL_TIMEOUT_SECONDS`（既定 900 秒）を過ぎると一覧で `timed_out` になり、同じセッションの次の発言で捨てられる（`docs/design/approval-queue.md` の 4）。`run` は毎回新しいセッションを作るので、次の発言は来ない
@@ -210,7 +210,7 @@ PBI #17。外部のシステム（シェルスクリプト、CI、別のエー�
 **決定: A。** 単発呼び出しは `run` に一本化し、`chat` は対話専用のまま（`--format`・stdin・exit code の契約を足さない）。
 
 - `run` と `chat` が共有するのは、応答の組み立て（`_extract_response_text`、`main.py:24-57`）と、端末があるときの承認（`_answer_approvals`）だけ。今の `run` は `_extract_response_text` と同じ処理を自前で持っている（`main.py:115-151`）ので、`--format markdown` の表示は実装の PR でそれを使う形にそろえる。`_extract_response_text` はターンの全部のモデルのテキストをつなぐので、`--format json` の `output` と失敗の判定には使わない（§3-4）
-- `chat` の enforcer の自動再試行（`main.py:248-267`）は `run` に持ち込まない。再試行は呼び出しごとの検査（#140、`dak:inspection`）が agent 側で行う
+- `chat` の enforcer の自動再試行（`main.py:248-267`）は `run` に持ち込まない。再試行は呼び出しごとの検査（`dak:inspection`）が agent 側で行う
 
 根拠: 1 つの目的に 1 つのコマンド（B は同じことをする 2 つ目の入口を作る）。§2-a で、引数だけの今の呼び方は変わらないことを確かめた。exit code の変化は、失敗を成功と読んでいた呼び出しを正す変化（§2-c）。
 
@@ -220,15 +220,15 @@ PBI #17。外部のシステム（シェルスクリプト、CI、別のエー�
 
 | 種別 | 出す場所 | ほかのキー | 状態（2026-09-30） |
 |---|---|---|---|
-| `output_schema_validation_failed` | `agent/dak_agent/adaptive_agent.py:579`（#137） | `issues` | main |
-| `model_not_allowed` | `agent/dak_agent/call_config.py:140`（#138） | `requested_model`・`allowed_models` | main |
-| `invalid_tools` | `call_config.py:210`（#136） | `expected` | main |
-| `invalid_mcp_servers` | `call_config.py:241`（#136） | `expected` | main |
-| `mcp_server_not_allowed` | `call_config.py:248`（#136） | `requested_urls`・`allowed_urls` | main |
-| `turn_limit_exceeded` | #134（Task #202 の予定） | `limit`・`calls_used`・`elapsed_seconds` | 未実装 |
-| `inspection_failed` | #140（Task #245 の予定） | `attempts`・`issues`・`last_response` | 未実装 |
+| `output_schema_validation_failed` | `agent/dak_agent/adaptive_agent.py:579` | `issues` | main |
+| `model_not_allowed` | `agent/dak_agent/call_config.py:140` | `requested_model`・`allowed_models` | main |
+| `invalid_tools` | `call_config.py:210` | `expected` | main |
+| `invalid_mcp_servers` | `call_config.py:241` | `expected` | main |
+| `mcp_server_not_allowed` | `call_config.py:248` | `requested_urls`・`allowed_urls` | main |
+| `turn_limit_exceeded` | —（2026-09-30 の時点では無い） | `limit`・`calls_used`・`elapsed_seconds` | 未実装 |
+| `inspection_failed` | —（2026-09-30 の時点では無い） | `attempts`・`issues`・`last_response` | 未実装 |
 
-`dak:tools_error`（#136）は失敗ではない。呼び出し元の MCP サーバに繋がらなくてもターンは続き、理由はセッションの state（`/run` の応答のイベントの `stateDelta`）に残る。
+`dak:tools_error` は失敗ではない。呼び出し元の MCP サーバに繋がらなくてもターンは続き、理由はセッションの state（`/run` の応答のイベントの `stateDelta`）に残る。
 
 **決定: `--format json` は、構造化された失敗のオブジェクトをトップレベルにそのまま透過させる。**
 
@@ -245,7 +245,7 @@ PBI #17。外部のシステム（シェルスクリプト、CI、別のエー�
 
 根拠:
 
-- 呼び出しごとの設定は HTTP・A2A・CLI のどれから呼んでも同じ agent の同じ処理を通る。CLI だけ別の名前（例: `{"failure": {"kind": ...}}` に包む）にすると、呼び出し元は経路ごとに判定を書き分けることになる。CLI の単発呼び出し契約は、これらの結果の形と揃えると決めた（PBI #17）
+- 呼び出しごとの設定は HTTP・A2A・CLI のどれから呼んでも同じ agent の同じ処理を通る。CLI だけ別の名前（例: `{"failure": {"kind": ...}}` に包む）にすると、呼び出し元は経路ごとに判定を書き分けることになる。CLI の単発呼び出し契約は、これらの結果の形と揃えると決めた
 - 入れ子にせずトップレベルに置くのは、`call_config.md` の例（`{"error": ..., "issues": ...}`）をそのまま読めるようにするため。§2-b のキーと重ならないことは上の表で確かめた
 - 種別を知っているものに限るのは、呼び出し元のスキーマの `error` 項目を失敗と読み違えないため
 
@@ -253,8 +253,8 @@ PBI #17。外部のシステム（シェルスクリプト、CI、別のエー�
 
 - モデル自身が、表の種別と同じ `{"error": "model_not_allowed", ...}` を応答として書いたとき（プロンプトで誘導されたときなど）、CLI はそれを構造化された失敗と読む（exit 4）。失敗側に倒れるので害は小さいが、agent が失敗であることを応答の外（イベントの `customMetadata` など）で示せば区別できる。agent 側の変更になるので、この PBI では決めない
 - 1 回のモデルの応答が確認と質問を同時に出したときの扱いは、承認のキューでも決まっていない（`docs/design/approval-queue.md` の 3）。A1 は両方を `approvals` に並べて返すだけで、どちらに答えるべきかは示さない
-- 複数の確認のうち 1 件に答えると、同じターンの残りの確認は `reject` になる（#406）。呼び出し元が `approvals` の全部に順に答えようとすると、2 件目以降は `404` になる。`dak-cli approve` の出力でそれが分かるかは確かめていない
+- 複数の確認のうち 1 件に答えると、同じターンの残りの確認は `reject` になる。呼び出し元が `approvals` の全部に順に答えようとすると、2 件目以降は `404` になる。`dak-cli approve` の出力でそれが分かるかは確かめていない
 - `dak-cli approve` 自体には `--format json` も exit code の契約も無い（今は失敗で 1、使い方の誤りで 2 だけ）。非対話の呼び出し元が承認の後の応答を機械的に読むには、`approve` にも §2 の契約が要る。範囲を決めるのは実装の PBI
 - 期限（`DAK_APPROVAL_TIMEOUT_SECONDS`）を過ぎた保留は、一覧では `timed_out` と出るが、答えないかぎり消えない。非対話の呼び出しが多いと、答えられない保留を持つセッションがたまる。セッションの後片付けの要否は確かめていない
-- `turn_limit_exceeded`（#134）と `inspection_failed`（#140）のキーは、それぞれの Task の本文にある予定の形で、まだ main に無い。実装で変われば、この表と CLI の一覧を合わせて直す
+- `turn_limit_exceeded` と `inspection_failed` のキーは予定の形で、まだ main に無い。実装で変われば、この表と CLI の一覧を合わせて直す
 - `run` から `dak:` キー（`state_delta`）を渡す口は無い（§1）。CLI から呼び出しごとの設定を使えるようにするか（`--instruction`・`--output-schema` など）は、この PBI の範囲外

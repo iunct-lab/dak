@@ -1,4 +1,4 @@
-"""Spike (PBI #318 / Task #320): publish DAK's agent and mcp-server with DNS-AID, then find them again.
+"""Spike: publish DAK's agent and mcp-server with DNS-AID, then find them again.
 
 Publishes `dak-agent` (A2A) and `dak-mcp` (MCP) as SVCB records into the test zone of
 dns-aid-core's BIND9 container (RFC 2136 update, TSIG), discovers them with `dns_aid.discover`,

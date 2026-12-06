@@ -1,4 +1,4 @@
-"""Spike (PBI #318 / Task #320): sign DAK's Agent Card with a2a-sdk 1.x and verify it.
+"""Spike: sign DAK's Agent Card with a2a-sdk 1.x and verify it.
 
 Fetches the card DAK serves (or reads one from a file), signs it with `create_agent_card_signer`
 (JWS over the JCS-canonicalized card, A2A 1.0 §8.4), verifies it with `create_signature_verifier`,

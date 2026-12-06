@@ -83,6 +83,13 @@ service (`environment`, `depends_on` in the map form, `volumes`) go into one new
 - Switching on (the default `agent`): a `switch_mode` call is followed by one more model call, the Meta-Agent's, so a turn of a tool call and a text answer makes 3 requests.
 - Switching off (`DISABLE_MODE_SWITCHING=true`): the same turn makes 2 requests; `switch_mode` runs but no Meta-Agent call is made and the instruction and tools stay as they were.
 
+### 6. MCP file transfer extension
+**Configuration** (`compose/test/mcp-files.yml`): `mcp-server-files` (`MCP_FILES_MAX_INLINE_BYTES=1048576`, no host port), `agent-mcp-files` (host port 8022, model `openai/fake-mcp-files`) and `agent-legacy-mcp-files` (host port 8023, `ADK_ENABLE_MCP_MODERN_PROTOCOL=0`, model `openai/fake-mcp-files-legacy`), both on `mcp-server-files`.
+
+**Expected Behavior** (`tests/integration/test_mcp_file_uploads.py`, read from the fake LLM's request log and `mcp-server-files`' workspace):
+- `agent-mcp-files`: a file attached to the turn is in no model request (one line with its id, name, type and size is); when the model names the id to `save_uploaded_file` and the call is approved, the same bytes are in the server's workspace. An id that is not an attachment is answered with an error observation and nothing is written.
+- The default `agent` (its `mcp-server` does not advertise the extension) and `agent-legacy-mcp-files` (the pre-2026 MCP session): the attachment is in the model request, as before.
+
 ## Browser Verification Plan (Manual/Agentic)
 
 The following scenarios must be verified via the BFF web UI (`http://localhost:8002`) to ensure the user experience is correct.

@@ -1,4 +1,4 @@
-"""確認を MRTR（SEP-2322 の入力要求の往復）で聞く試作ツール `confirm_probe`（#327、PBI #326）。
+"""確認を MRTR（SEP-2322 の入力要求の往復）で聞く試作ツール `confirm_probe`。
 
 `MCP_EXPERIMENTAL_MRTR=true` のときだけ登録される。2026-07-28 版のクライアントには
 `input_required` を返し、`inputResponses` の答えで実行/中止に分かれること、旧仕様の
@@ -215,7 +215,8 @@ class TestMrtrProbe(unittest.TestCase):
         strict=True,
         reason="The SDK does switch to `elicitation/create` (no -32603), but this server answers with "
         "json_response=True (no SSE stream), so the request has no back-channel: 'this transport context "
-        "has no back-channel for server-initiated requests'. Same finding as #328 on the agent side.",
+        "has no back-channel for server-initiated requests'. The agent side found the same "
+        "(agent/tests/test_mcp_elicitation_probe.py::test_json_response_server_cannot_elicit).",
     )
     def test_probe_legacy_session(self):
         """On a pre-2026 session the SDK asks with a standalone `elicitation/create` (no -32603)."""

@@ -1,4 +1,4 @@
-"""Web search E2E (PBI #330): with TAVILY_API_KEY the agent enables web_search,
+"""Web search E2E: with TAVILY_API_KEY the agent enables web_search,
 calls tavily_search on (fake) Tavily with the key as a Bearer header, and the
 results reach the model. Each search spends the user's credits, so it waits for
 the user's approval like any MCP server without a permission rule. Without the

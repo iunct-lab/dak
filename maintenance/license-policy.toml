@@ -1,4 +1,4 @@
-# 依存のライセンスの方針（PBI #344）。決めた経緯と棚卸しは docs/maintenance/license-policy.md。
+# 依存のライセンスの方針。決めた経緯と棚卸しは docs/maintenance/license-policy.md。
 # 判定は `dak-maint license-check`（src/dak_maintenance/license.py）。
 # 許容外か不明の依存が入ったら CI の license ジョブが止まる。例外を足すかは利用者が決める。
 

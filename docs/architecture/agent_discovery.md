@@ -1,15 +1,15 @@
 # 相手の見つけ方と信頼の確かめ方: 5 つのやり方の比較
 
-PBI #318 / Task #319。DAK がほかのエージェント（A2A）と MCP サーバを見つけ、相手が本物かを確かめるやり方の候補を、
+DAK がほかのエージェント（A2A）と MCP サーバを見つけ、相手が本物かを確かめるやり方の候補を、
 一次資料で比べる。この文書は調べた結果・試作・採否までを扱い、コードは変えない
-（試作は #320、採否は #321）。
+（試作は §5、採否は §6）。
 
 - §1 今の DAK の見つけ方
 - §2 比較表
 - §3 やり方ごとの補足
 - §4 試作する範囲
 - §5 試作の結果
-- §6 採否（PBI #318）
+- §6 採否
 
 確認日はすべて 2026-10-08。一次資料は §2 の表の「出典」の列と §3 に書く。
 
@@ -51,10 +51,10 @@ PBI #318 / Task #319。DAK がほかのエージェント（A2A）と MCP サー
 
 ### DNS-AID
 
-- **owner 名は draft-02 で変わった。** PBI #318 の背景に書いた `_<名前>._<プロトコル>._agents.<ドメイン>` は draft-01 までの形。
+- **owner 名は draft-02 で変わった。** 検討を始めたときに前提にした `_<名前>._<プロトコル>._agents.<ドメイン>` は draft-01 までの形。
   draft-02 の正規の記録は、エージェントの名前そのもの（例 `agent-name.example.com`）に置く SVCB の ServiceMode で、
   `_agents.<ドメイン>` の下に置くなら AliasMode で正規の名前を指す（draft-02 §3.1）。組織の一覧は `_index._agents.<ドメイン>`（§3.2）。
-  `dns-aid` 0.28.1 のコードは古い形も読む。#320 は `dns-aid` が書く形をそのまま記録する
+  `dns-aid` 0.28.1 のコードは古い形も読む。試作（§5）は `dns-aid` が書く形をそのまま記録する
 - **MCP と A2A の区別**は SVCB の `alpn`（`mcp` / `a2a`。どちらも IANA に申請中の仮の値）。
   カードの場所などは新しい SvcParam（`cap`・`cap-sha256`・`well-known` など。番号は未割り当て）で運ぶ
 - **DNSSEC**: draft-02 §1.1「The records SHOULD be DNSSEC-signed」、§6.4「DNS-AID is deployable without DNSSEC, but the authenticity guarantees it offers depend on a validated path」
@@ -71,19 +71,19 @@ PBI #318 / Task #319。DAK がほかのエージェント（A2A）と MCP サー
   正規化は JCS（RFC 8785）で、`signatures` 自体は署名の対象から外す。フィールドの残し方も決まっている: 一度も設定していない任意のフィールドは外し、
   既定値（`false` など）を明示した任意のフィールドは残し、必須のフィールドはいつも残し、それ以外の既定値のフィールドは外す（§8.4.1。例は `capabilities` の `streaming: false` を残し、空の `extensions` を外す）。
   `a2a-sdk` 1.2.2 は protobuf の `MessageToDict` の後に空の文字列・配列・オブジェクトを再帰的に外して正規化する（`_canonicalize_agent_card`）。
-  この規則と細部で食い違えば、ほかの実装が付けた署名を DAK が（またはその逆が）検証できない。#320 は `a2a-sdk` どうしの往復だけを試し、ほかの実装との相互運用は試さない
+  この規則と細部で食い違えば、ほかの実装が付けた署名を DAK が（またはその逆が）検証できない。試作（§5）は `a2a-sdk` どうしの往復だけを試し、ほかの実装との相互運用は試さない
   保護ヘッダは `alg`・`typ`（SHOULD で `JOSE`）・`kid` が必須で、`jku` は任意（§8.4.2）。
   クライアントは `kid` と `jku`（か信頼する鍵の置き場）で公開鍵を取って検証し、カードを信じる前に少なくとも 1 つの署名を確かめる SHOULD（§8.4.3）
 - 署名はカードの中身が鍵の持ち主のものだと示すだけで、その鍵の持ち主を信じてよいかは別に決める（`jku` の URL のドメイン、DNS-AID の DNSSEC、運用者が置いた鍵）。
   DNS-AID と組み合わせると「DNSSEC で窓口とカードの場所を確かめ、カードは JWS で確かめる」形になる
-- DAK は既に A2A 1.0 のカードを配り（#311）、`a2a-sdk` 1.2.2 に署名と検証の関数があるので、#320 でそのまま試せる
+- DAK は既に A2A 1.0 のカードを配り、`a2a-sdk` 1.2.2 に署名と検証の関数があるので、試作でそのまま試せる
 
 ### agent://
 
 - draft-03 は `agent://<authority>/<path>` と、運び方を明示する `agent+<protocol>://`（例 `agent+https`）を定める。
   authority がホスト名なら HTTPS で `/.well-known/agents.json` を取り、パスの先頭（エージェントの名前）から記述子の URL を引く。DID なら `AgentDescriptor` の service を引く
 - 記述子の `skills` は A2A のカードの `skills` に合わせてあり、運び方は A2A。MCP はエージェントの中で使うものとして扱い、MCP サーバの見つけ方は定めない
-- [arXiv 2508.03095](https://arxiv.org/abs/2508.03095)（#122 が参照した論文）は agent:// を定めておらず、触れてもいない（5 つの登録簿を比べる調査論文。v3 で題が「Evolution of AI Agent Registry Solutions: Centralized, Enterprise, and Distributed Approaches」に変わった）
+- [arXiv 2508.03095](https://arxiv.org/abs/2508.03095)（元の要望が参照した論文）は agent:// を定めておらず、触れてもいない（5 つの登録簿を比べる調査論文。v3 で題が「Evolution of AI Agent Registry Solutions: Centralized, Enterprise, and Distributed Approaches」に変わった）
 
 ### NANDA
 
@@ -97,8 +97,8 @@ PBI #318 / Task #319。DAK がほかのエージェント（A2A）と MCP サー
 | やり方 | 試作 | 理由 |
 |---|---|---|
 | 今の設定ファイル | しない（比べる基準） | 今の構成で動いている |
-| DNS-AID | **する（#320）** | 標準化の場（IETF の個人ドラフト + Linux Foundation）と、版のついた Python の実装（0.28.1）がそろい、手元の BIND9 だけで試せる。中央の登録簿に頼らない |
-| 署名付き Agent Card | **する（#320）** | A2A 1.0 の仕様の一部で、DAK が使う `a2a-sdk` 1.2.2 に関数があり、依存が増えない |
+| DNS-AID | **する（§5）** | 標準化の場（IETF の個人ドラフト + Linux Foundation）と、版のついた Python の実装（0.28.1）がそろい、手元の BIND9 だけで試せる。中央の登録簿に頼らない |
+| 署名付き Agent Card | **する（§5）** | A2A 1.0 の仕様の一部で、DAK が使う `a2a-sdk` 1.2.2 に関数があり、依存が増えない |
 | agent:// | しない | 作業部会に採択されていない Independent Submission の個人ドラフトで、-03 の期限は 2026-10-20。実装 `agent-uri` の最後のリリースは 2025-06-25 の 0.3.0。解決の中身は HTTPS で記述子を取ることで、DAK が今 `card_url` で書ける A2A のカードの場所と役割が重なる。信頼の根拠（記述子の署名）も A2A のカードの署名と同じ層 |
 | NANDA の Index と AgentFacts | しない | AgentFacts に版のついた仕様が無く、公開の schema は論文の署名（VC）の形を含まない。adapter は既定でホストされた中央の登録簿と単一ベンダの API キーを求め、憲章の原則 4 と疎結合に合わない。手元で動く `nanda-index-v2` はリリースが無く、記録の先として DNS-AID の記録を指せるので、下地の DNS-AID を試せば足りる |
 
@@ -109,7 +109,7 @@ PBI #318 / Task #319。DAK がほかのエージェント（A2A）と MCP サー
 
 ## 5. 試作の結果
 
-#320。手順とスクリプトは [`scripts/spikes/agent_discovery/`](../../scripts/spikes/agent_discovery/README.md)。
+手順とスクリプトは [`scripts/spikes/agent_discovery/`](../../scripts/spikes/agent_discovery/README.md)。
 README の手順のコードブロックを、Docker の使える使い捨ての arm64 の Linux（Docker Compose v5.4.0、Python 3.12）でそのまま実行した（2026-10-08）。
 DAK は fake-LLM の構成（`docker-compose.yml` + `docker-compose.test.yml` の `agent` と `mcp-server`）、DNS は dns-aid-core の v0.28.1（コミット `e3adf8b`）の
 BIND9 の試験用の構成（`ubuntu/bind9:latest`、ゾーン `test.dns-aid.local`、TSIG で RFC 2136 の動的更新）。手順の全体（ビルド・起動・試作・片づけ）は 1 分 14 秒。
@@ -163,13 +163,13 @@ card signed by another key with the same kid: InvalidSignaturesError: No valid s
 
 - `a2a-sdk` 1.2.2 の `create_agent_card_signer` / `create_signature_verifier` で、DAK のカードに ES256（P-256）で署名し、検証できた。JSON にして読み直しても通る
 - カードの `name` を 1 文字変えると、また同じ `kid` で別の鍵が署名すると `InvalidSignaturesError` で落ちる
-- 今の DAK のカードを、検証の関数を付けた `A2ACardResolver.get_agent_card` で取ると `NoSignatureError`。Consumer で署名を求めるなら、署名の無い相手はこの例外になる（接続を切るか、判断の材料として返すかは #321）
-- 鍵は実行ごとにメモリの中で作り、どこにも書いていない。鍵の置き場と配り方（`jku` の JWKS、DNS-AID の JWS など）はスコープ外（PBI #318）
+- 今の DAK のカードを、検証の関数を付けた `A2ACardResolver.get_agent_card` で取ると `NoSignatureError`。Consumer で署名を求めるなら、署名の無い相手はこの例外になる（接続を切るか、判断の材料として返すかは §6）
+- 鍵は実行ごとにメモリの中で作り、どこにも書いていない。鍵の置き場と配り方（`jku` の JWKS、DNS-AID の JWS など）はこの検討のスコープ外
 - ほかの実装（a2a-sdk 以外）が付けた署名との相互運用は試していない（§3 の §8.4.1 の正規化の細部）
 
 ## 6. 採否
 
-#321。PBI #318 の選択肢 A（下の表と「検証の結果をエージェントにどう渡すか」のとおり）を採った。
+下の表と「検証の結果をエージェントにどう渡すか」のとおりに決めた。
 
 | やり方 | 採否 | 根拠 | また見直す条件 |
 |---|---|---|---|
@@ -181,7 +181,7 @@ card signed by another key with the same kid: InvalidSignaturesError: No valid s
 
 ### 署名付き Agent Card の実装
 
-PBI #638 で実装した。設定と 4 つの状態の出し方は [a2a.md](a2a.md) §7「カードの署名と検証」:
+実装済み。設定と 4 つの状態の出し方は [a2a.md](a2a.md) §7「カードの署名と検証」:
 
 - **自分のカード**: `AGENT_CARD_SIGNING_KEY_FILE`（PEM ファイルのパス）があるときだけ、`agent/dak_agent/server.py` が起動時に `agent/dak_agent/agent_card.py` の `sign_card_from_env` で `agent.json` へ ES256 の署名を足す（既定 off）。`kid` は `AGENT_CARD_SIGNING_KID`、`jku` は付けない
 - **相手のカード**: `agent/dak_agent/a2a_peer_manager.py` の `create_remote_a2a_agents` が、`RemoteA2aAgent` に URL を渡す前に `fetch_agent_card` でカードを別に取り、`check_card_signature` で `a2a_peers[].card_public_key_file` の公開鍵を当てる。ADK の https と同じ origin の確かめは残る（§1）
@@ -196,6 +196,6 @@ PBI #638 で実装した。設定と 4 つの状態の出し方は [a2a.md](a2a.
   `A2ACardResolver.get_agent_card(signature_verifier=...)` に渡すとカードの取得の失敗（`AgentCardResolutionError`）に変わる。
   そこで検証の関数はカードの取得に渡さず、取ったカードに別に当て、`NoSignatureError` 以外の例外はすべて `invalid` にする（取得の失敗と検証の失敗を分け、検証の失敗で相手を落とさない）
 - `invalid` の相手にも任せられる（任せるかはエージェントが決める）。運用者が止めたいときは、その相手を `a2a_peers` から外す
-- 実装（PBI #638）はこのとおりに出す。文の形は [a2a.md](a2a.md) §7 の表
+- 実装はこのとおりに出す。文の形は [a2a.md](a2a.md) §7 の表
 - DNS-AID を後で採用するなら、`dnssec_validated` も同じ形で渡す
 

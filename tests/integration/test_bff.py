@@ -37,7 +37,7 @@ def test_chat_round_trip(fake_llm):
     assert "BFF round trip answer." in resp.text  # agent answer rendered
 
 
-# --- Approval card (PBI #21): a write_file on the default MCP server asks for
+# --- Approval card: a write_file on the default MCP server asks for
 # confirmation (agent's permission rules); the BFF shows it and answers it
 # through the agent's /approvals/{id}/reply. The mcp-server mounts the repo at
 # /projects (its working directory), so the written file is seen here.

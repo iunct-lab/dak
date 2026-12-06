@@ -1,5 +1,5 @@
 #!/bin/sh
-# Enable this repository's git hooks on a fresh clone (#291). Run once per clone:
+# Enable this repository's git hooks on a fresh clone. Run once per clone:
 #
 #   scripts/setup/install_hooks.sh
 #

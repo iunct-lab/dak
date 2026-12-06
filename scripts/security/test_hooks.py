@@ -1,4 +1,4 @@
-"""scripts/setup/install_hooks.sh and .githooks/pre-push (#291).
+"""scripts/setup/install_hooks.sh and .githooks/pre-push.
 A fake gitleaks on PATH (see test_check.py) stands in for the real one.
 Run: `uv run --no-project --with pytest pytest scripts -q`."""
 import shutil

@@ -1,4 +1,4 @@
-"""fetch_url on the real stack (PBI #728): the x402 skill's fetch_url waits for the
+"""fetch_url on the real stack: the x402 skill's fetch_url waits for the
 user's approval before it goes out, and an approved call to an internal address
 (a compose service name, the cloud metadata address) is refused without
 connecting. Neither case leaves the stack, so no fake external server is needed."""

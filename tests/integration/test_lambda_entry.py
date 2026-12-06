@@ -1,6 +1,6 @@
 """The Lambda image (agent/Dockerfile.lambda) through the runtime interface
 emulator: one turn per invocation, read-only root file system, no session
-database. PBI #135 acceptance criteria 1 and 3 (in the image)."""
+database (checked in the image)."""
 import json
 
 import httpx

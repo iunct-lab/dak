@@ -2,7 +2,7 @@
 
 A2A is the peer-to-peer seam of the kit (`agent/dak_agent/a2a_peer_manager.py`),
 but it had no test coverage, so a breaking `a2a-sdk` bump passed CI green while
-making every peer handshake fail (PR #76). These tests pin the agent-card wire
+making every peer handshake fail. These tests pin the agent-card wire
 format (A2A 1.0, with a 0.3 interface for older peers) and actual exchanges with
 an a2a-sdk 1.x client and with a 0.3 peer. The version policy is in
 docs/architecture/a2a.md.
@@ -209,7 +209,7 @@ def _delegate(agent_consumer, fake_llm, session_id, request, reply):
 def test_two_turn_delegation_continues_the_peer_conversation(agent_consumer, agent_peer, fake_llm):
     """Two turns of one consumer session reach the peer as one conversation: the peer sees the
     first turn when it answers the second, under one session whose id is not the consumer's
-    session_id (#767)."""
+    session_id."""
     fake_llm.clear("fake-consumer")
     fake_llm.clear("fake-peer")
 

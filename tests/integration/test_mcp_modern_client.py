@@ -1,4 +1,4 @@
-"""A 2026-07-28 MCP client and an agent on the older MCP session use the same mcp-server at once (#322, #325).
+"""A 2026-07-28 MCP client and an agent on the older MCP session use the same mcp-server at once.
 
 The 2026-07-28 client is plain httpx (no mcp dependency here): no `initialize`, each request
 describes itself in `params._meta`, and the POST carries `Mcp-Method` / `Mcp-Name`.

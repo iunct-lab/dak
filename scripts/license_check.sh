@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 1 つのコンポーネントの実行時の依存（dev を除く）のライセンスを、方針（maintenance/license-policy.toml）と照らす。
-# 方針と取り方は docs/maintenance/license-policy.md（PBI #344）。CI の license ジョブも同じものを回す。
+# 方針と取り方は docs/maintenance/license-policy.md。CI の license ジョブも同じものを回す。
 #
 # Usage:
 #   ./scripts/license_check.sh <agent|mcp-server|bff|cli|maintenance>

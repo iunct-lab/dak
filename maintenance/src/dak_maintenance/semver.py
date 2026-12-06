@@ -54,7 +54,7 @@ def classify_update(from_version: str, to_version: str, package: str = "") -> Bu
     Exception: packages in ZERO_MINOR_BREAKING get the old escalation — a 0.x
     minor-position change is MAJOR. uv ships breaking changes in 0.x minors
     (0.13.0 changed `--require-hashes`, requirement-file parsing and the default
-    Python), so its container image must not qualify for auto-merge (#766).
+    Python), so its container image must not qualify for auto-merge.
     """
     a = _parse(from_version)
     b = _parse(to_version)

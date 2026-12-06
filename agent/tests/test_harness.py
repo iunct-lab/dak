@@ -1148,22 +1148,79 @@ class TestRequestBudgetGuard:
         assert fit_request_to_budget(request, budget_tokens=100000, keep_last=2) == 0
         assert len(request.contents) == 7
 
-    def test_a_turn_with_text_is_not_folded_as_a_pair(self):
-        contents = self._loop(4)
-        contents[1] = types.Content(role="model", parts=[*contents[1].parts, types.Part(text="note")])
+    @staticmethod
+    def _markers(contents):
+        return [p.text for c in contents for p in c.parts
+                if p.text and not p.thought and p.text.endswith("earlier tool calls omitted]")]
+
+    def test_a_call_turn_with_text_is_folded_as_a_pair(self):
+        """Post-audit of #1114: a model that says something and calls a tool in
+        the same turn (Claude) left nothing to fold, so the loop went out over budget."""
+        contents = self._loop(10)
+        for i in range(1, len(contents), 2):
+            contents[i] = types.Content(role="model", parts=[types.Part(text=f"step {i}"), *contents[i].parts])
         request = LlmRequest(contents=contents)
-        fit_request_to_budget(request, budget_tokens=10, keep_last=2)
-        assert request.contents[1].parts[-1].text == "note"  # pair kept (its response too)
-        assert request.contents[2].parts[0].function_response.id == "c0"
+        last_two = request.contents[-2:]
+
+        fit_request_to_budget(request, budget_tokens=300, keep_last=2)
+
+        contents = request.contents
+        assert sum(harness._content_tokens(c) for c in contents) <= 300
+        calls = [p.function_call.id for c in contents for p in c.parts if p.function_call]
+        responses = [p.function_response.id for c in contents for p in c.parts if p.function_response]
+        assert "c0" not in calls and "c0" not in responses  # the call and its response both went
+        assert calls == responses
+        assert [c.role for c in contents] == ["user"] + ["model", "user"] * ((len(contents) - 1) // 2)
+        assert contents[-2:] == last_two
+        assert self._markers(contents) == [f"[{10 - len(calls)} earlier tool calls omitted]"]
 
     def test_a_call_turn_with_a_signed_thought_is_folded_as_a_pair(self):
         contents = self._loop(4)
-        contents[1] = types.Content(role="model", parts=[
-            types.Part(text="plan", thought=True, thought_signature=b"sig"), *contents[1].parts])
+        for i, sig in ((1, b"sig0"), (5, b"sig2")):
+            contents[i] = types.Content(role="model", parts=[
+                types.Part(text="plan", thought=True, thought_signature=sig), *contents[i].parts])
         request = LlmRequest(contents=contents)
-        fit_request_to_budget(request, budget_tokens=10, keep_last=2)
+        fit_request_to_budget(request, budget_tokens=170, keep_last=2)
         ids = [p.function_call.id for c in request.contents for p in c.parts if p.function_call]
-        assert "c0" not in ids
+        assert "c0" not in ids and "c2" in ids
+        # only the folded step's signature goes; a step that stays keeps its signed thought as it was
+        signatures = [p.thought_signature for c in request.contents for p in c.parts if p.thought]
+        assert signatures == [b"sig2"]
+        kept_step = next(c for c in request.contents if any(p.thought for p in c.parts))
+        assert kept_step.parts[0].text == "plan" and kept_step.parts[1].function_call.id == "c2"
+
+    def test_refolding_keeps_a_single_marker(self):
+        """Post-audit of #1114: the size retry folds the same request again, and
+        the second fold added a second marker part beside the first."""
+        request = LlmRequest(contents=self._loop(12))
+
+        fit_request_to_budget(request, budget_tokens=400, keep_last=2)
+        first = self._markers(request.contents)
+        fit_request_to_budget(request, budget_tokens=200, keep_last=2)
+
+        contents = request.contents
+        calls = [p.function_call.id for c in contents for p in c.parts if p.function_call]
+        assert len(first) == 1 and first != self._markers(contents)  # both calls folded something
+        assert self._markers(contents) == [f"[{12 - len(calls)} earlier tool calls omitted]"]
+        assert [p.text for p in contents[0].parts] == ["original request", *self._markers(contents)]
+        assert sum(harness._content_tokens(c) for c in contents) <= 200
+
+    def test_user_text_that_looks_like_a_marker_is_left_alone(self):
+        """Only the marker the fold left (last part of the first user text turn)
+        is merged; the same words typed by the user later stay, and no turn is emptied."""
+        typed = "[3 earlier tool calls omitted]"
+        loop = self._loop(3)
+        contents = [loop[0], types.Content(role="model", parts=[types.Part(text="ok")])]
+        for _ in range(2):
+            contents += [types.Content(role="user", parts=[types.Part(text=typed)]),
+                         types.Content(role="model", parts=[types.Part(text="ok")])]
+        request = LlmRequest(contents=[*contents, *loop[1:]])
+
+        fit_request_to_budget(request, budget_tokens=10, keep_last=2)
+
+        assert all(c.parts for c in request.contents)
+        assert [p.text for p in request.contents[0].parts] == ["original request", "[2 earlier tool calls omitted]"]
+        assert [c.parts[0].text for c in request.contents[2:5:2]] == [typed, typed]
 
     def test_a_pair_whose_ids_do_not_match_is_not_folded(self):
         contents = self._loop(4)
@@ -1825,6 +1882,31 @@ class TestOnModelErrorCallback:
         assert llm.request_tokens[1] <= llm.request_tokens[0]
         assert all(p.function_response.response["result"].startswith("[elided")
                    for c in request.contents[1:3] for p in c.parts)
+
+    @pytest.mark.asyncio
+    async def test_retry_after_a_fold_keeps_a_single_marker(self):
+        """Post-audit of #1114: the request `before_model_callback` folded is
+        folded again by the size retry; the count stays in one marker part."""
+        contents = TestRequestBudgetGuard._loop(40, call_args={"path": "p" * 400})
+        request = LlmRequest(contents=contents)
+        self.settings = HarnessSettings(context_window=4000, tail_reserve_ratio=0.1, model_error_retry_attempts=2)
+        plugin = ContextHarnessPlugin(self.settings, "test-model")
+        llm = self._llm([_context_error(), "recovered"])
+
+        def calls():
+            return [p.function_call.id for c in request.contents for p in c.parts if p.function_call]
+
+        with patch("dak_agent.call_config.resolve_dak_settings", return_value={}):
+            await plugin.before_model_callback(callback_context=_ArtifactContext(), llm_request=request)
+            sent = len(calls())
+            assert TestRequestBudgetGuard._markers(request.contents) == [f"[{40 - sent} earlier tool calls omitted]"]
+            response = await plugin.on_model_error_callback(
+                callback_context=self._context(llm), llm_request=request, error=_context_error())
+
+        assert response.content.parts[0].text == "recovered"
+        assert 0 < len(calls()) < sent  # the retry folded more of the same request
+        assert TestRequestBudgetGuard._markers(request.contents) == [
+            f"[{40 - len(calls())} earlier tool calls omitted]"]
 
     @pytest.mark.asyncio
     async def test_retries_count_against_the_turn_limit(self):

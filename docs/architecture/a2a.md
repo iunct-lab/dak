@@ -1,8 +1,8 @@
 # A2A の窓口: 仕様 1.0 とのずれと版の方針
 
-PBI #309 / Task #310。DAK の A2A 窓口を、公式の適合テスト a2a-tck と公式 SDK `a2a-sdk` のクライアントで試し、
+DAK の A2A 窓口を、公式の適合テスト a2a-tck と公式 SDK `a2a-sdk` のクライアントで試し、
 A2A 仕様 1.0 とのずれを測った結果と、版の混在（0.3 の相手を受け続けるか）の方針をまとめる。
-この文書は調べた結果と判断までを扱い、コードは変えない（直すのは #311・#312・#313）。
+この文書は調べた結果と判断までを扱い、コードは変えない（直す作業は §2 の表の「直す作業」の列）。
 
 - §1 窓口の場所と今の版
 - §2 仕様 1.0 とのずれ
@@ -33,9 +33,9 @@ A2A 仕様 1.0 とのずれを測った結果と、版の混在（0.3 の相手�
 | JSON-RPC | `POST /a2a/dak_agent` |
 | 組み立て | `agent/dak_agent/server.py` の `get_fast_api_app(..., a2a=True)`。ADK が `agents_dir` の下で `agent.json` のあるディレクトリごとに窓口を足す（`_compat.attach_a2a_routes_to_app`、`prefix=/a2a/<ディレクトリ名>`）。パスはディレクトリ名 `dak_agent` で決まり、`AGENT_NAME` はカードの `name` を変えるだけ |
 
-今の版: `a2a-sdk` 1.x（`agent/pyproject.toml` は `a2a-sdk>=1.1,<2`。#311）。カードは 1.0 の形で、`supportedInterfaces` に同じ JSON-RPC の URL を
+今の版: `a2a-sdk` 1.x（`agent/pyproject.toml` は `a2a-sdk>=1.1,<2`）。カードは 1.0 の形で、`supportedInterfaces` に同じ JSON-RPC の URL を
 `protocolVersion` 1.0 と 0.3 の 2 つの窓口として書く（§4）。
-調べた時点（#310）は `a2a-sdk` 0.3.26（`a2a-sdk>=0.2.0,<1` にピンし、`.github/dependabot.yml` は major を止めていた）で、
+調べた時点は `a2a-sdk` 0.3.26（`a2a-sdk>=0.2.0,<1` にピンし、`.github/dependabot.yml` は major を止めていた）で、
 カードは 0.3 の形（`"protocolVersion": "0.2.6"`）だった。§2・§3 の「今」と「今の main」はこの時点のこと。
 
 google-adk 2.11 は `a2a-sdk` 0.3 と 1.x の両方を扱う（`_compat.py` が `IS_A2A_V1` で分ける）。
@@ -43,21 +43,21 @@ google-adk 2.11 は `a2a-sdk` 0.3 と 1.x の両方を扱う（`_compat.py` が 
 
 ## 2. 仕様 1.0 とのずれ
 
-「今」は今の main で確かめた事実。「直す Task」の列が、そのずれを直す Task。
+「今」は今の main で確かめた事実。「直す作業」の列が、そのずれを直す作業。
 
-| 項目 | 今 | 1.0 | 直す Task |
+| 項目 | 今 | 1.0 | 直す作業 |
 |---|---|---|---|
-| カードの形 | トップレベルの `url` と `preferredTransport`。`supportedInterfaces` が無い | `supportedInterfaces`（`url`・`protocolBinding`・`protocolVersion` は必須）。トップレベルの `url` は無い | #311 |
-| 版の宣言 | `"protocolVersion": "0.2.6"`（カード全体に 1 つ） | 窓口ごとの `protocolVersion: "1.0"` | #311 |
-| 拡張カード | トップレベルの `supportsAuthenticatedExtendedCard: false` | `capabilities.extendedAgentCard` | #311（書かない。既定が false） |
-| メソッド名 | 0.3 の `message/send` / `message/stream` だけ。`SendMessage` は `-32601 Method not found` | `SendMessage`・`SendStreamingMessage`・`GetTask` など（PascalCase） | #311（`a2a-sdk` 1.x に上げる） |
-| ストリーミングの宣言 | `"capabilities": {}`（宣言なし） | `capabilities.streaming: true` を宣言すると、相手は `SendStreamingMessage` を使う | #311（1.x で `SendStreamingMessage` の往復を確かめた。§3） |
-| 公式 SDK 1.x のクライアント | カードを読んだ後に `ValueError: no compatible transports found.` で止まる（非ストリーミング・ストリーミングとも） | カードの `supportedInterfaces` から窓口を選ぶ | #311 |
-| 版の混在 | 0.3 のクライアント（`a2a-sdk` 0.3.26）はカードを読んで往復できる | — | #311（§4 の方針で、1.x に上げても受け続ける） |
-| Consumer のカードの場所 | `a2a_peer_manager.py` の `create_remote_a2a_agents` が `peer.url + "/a2a/dak_agent/.well-known/agent-card.json"` と決め打ち。相手の窓口が `/a2a/dak_agent` でない（DAK 以外の A2A エージェント、窓口の URL を `url` に書いた設定など）とつながらない | カードの URL は相手が決める（既定は窓口の下の `/.well-known/agent-card.json`） | #312 |
-| 適合テスト | 回帰テストは `tests/integration/test_a2a.py` だけで、0.3 の形を固定している | a2a-tck の MUST 段階 | #313 |
-| 文書 | `docs/architecture/overview.md` と `agent/README.md` が、今は無い `/task/send` を窓口として書いている | — | #311 |
-| メタデータのキー | ADK が Task・イベントの `metadata` に `adk_session_id` などの snake_case のキーを入れる（DAK の状態の `dak_compaction_count` なども `adk_actions` の中に出る） | a2a-tck の DM-SERIAL-001 は JSON のフィールド名を camelCase に限る（§3） | #313 で扱いを決める（ADK の変換が付けるキーで、DAK の中では直せない） |
+| カードの形 | トップレベルの `url` と `preferredTransport`。`supportedInterfaces` が無い | `supportedInterfaces`（`url`・`protocolBinding`・`protocolVersion` は必須）。トップレベルの `url` は無い | `a2a-sdk` 1.x への引き上げ |
+| 版の宣言 | `"protocolVersion": "0.2.6"`（カード全体に 1 つ） | 窓口ごとの `protocolVersion: "1.0"` | `a2a-sdk` 1.x への引き上げ |
+| 拡張カード | トップレベルの `supportsAuthenticatedExtendedCard: false` | `capabilities.extendedAgentCard` | `a2a-sdk` 1.x への引き上げ（書かない。既定が false） |
+| メソッド名 | 0.3 の `message/send` / `message/stream` だけ。`SendMessage` は `-32601 Method not found` | `SendMessage`・`SendStreamingMessage`・`GetTask` など（PascalCase） | `a2a-sdk` 1.x への引き上げ |
+| ストリーミングの宣言 | `"capabilities": {}`（宣言なし） | `capabilities.streaming: true` を宣言すると、相手は `SendStreamingMessage` を使う | `a2a-sdk` 1.x への引き上げ（1.x で `SendStreamingMessage` の往復を確かめた。§3） |
+| 公式 SDK 1.x のクライアント | カードを読んだ後に `ValueError: no compatible transports found.` で止まる（非ストリーミング・ストリーミングとも） | カードの `supportedInterfaces` から窓口を選ぶ | `a2a-sdk` 1.x への引き上げ |
+| 版の混在 | 0.3 のクライアント（`a2a-sdk` 0.3.26）はカードを読んで往復できる | — | `a2a-sdk` 1.x への引き上げ（§4 の方針で、1.x に上げても受け続ける） |
+| Consumer のカードの場所 | `a2a_peer_manager.py` の `create_remote_a2a_agents` が `peer.url + "/a2a/dak_agent/.well-known/agent-card.json"` と決め打ち。相手の窓口が `/a2a/dak_agent` でない（DAK 以外の A2A エージェント、窓口の URL を `url` に書いた設定など）とつながらない | カードの URL は相手が決める（既定は窓口の下の `/.well-known/agent-card.json`） | Consumer のカードの場所の修正 |
+| 適合テスト | 回帰テストは `tests/integration/test_a2a.py` だけで、0.3 の形を固定している | a2a-tck の MUST 段階 | 適合テストの追加（§8） |
+| 文書 | `docs/architecture/overview.md` と `agent/README.md` が、今は無い `/task/send` を窓口として書いている | — | `a2a-sdk` 1.x への引き上げ |
+| メタデータのキー | ADK が Task・イベントの `metadata` に `adk_session_id` などの snake_case のキーを入れる（DAK の状態の `dak_compaction_count` なども `adk_actions` の中に出る） | a2a-tck の DM-SERIAL-001 は JSON のフィールド名を camelCase に限る（§3） | 適合テストの追加（§8）で扱いを決める（ADK の変換が付けるキーで、DAK の中では直せない） |
 
 ## 3. a2a-tck の結果
 
@@ -128,7 +128,7 @@ MUST の要件 114 件のうち、PASS 56 件・FAIL 3 件・SKIPPED 33 件・NO
 
 ## 4. 版の混在の方針
 
-**0.3 の相手も受け続ける**。`a2a-sdk` を 1.x に上げ、カードの `supportedInterfaces` に、同じ JSON-RPC の URL を 1.0 と 0.3 の 2 つの窓口として書く（#311）。
+**0.3 の相手も受け続ける**。`a2a-sdk` を 1.x に上げ、カードの `supportedInterfaces` に、同じ JSON-RPC の URL を 1.0 と 0.3 の 2 つの窓口として書く。
 
 根拠:
 
@@ -147,7 +147,7 @@ MUST の要件 114 件のうち、PASS 56 件・FAIL 3 件・SKIPPED 33 件・NO
 
 ## 5. Agent Communication Protocol を別に採用しない
 
-元要望 #53 は、IBM / BeeAI の Agent Communication Protocol（ACP）の窓口を DAK に足す案だった。採用しない。
+元の要望は、IBM / BeeAI の Agent Communication Protocol（ACP）の窓口を DAK に足す案だった。採用しない。
 
 - ACP は 2025-08-29 に、Linux Foundation の LF AI & Data の下で A2A に合流すると発表された。ACP のチームは開発を止め、技術を A2A に持ち込む。
   BeeAI のプラットフォームも A2A を使うようになり、BeeAI のエージェントは `A2AServer` のアダプタで A2A に対応し、外の A2A のエージェントは `A2AAgent` のクライアントで呼べる。ACP から A2A への移行ガイドもある
@@ -163,7 +163,7 @@ MUST の要件 114 件のうち、PASS 56 件・FAIL 3 件・SKIPPED 33 件・NO
 - BeeAI Framework の `A2AAgent`
 - 公式 SDK の JavaScript（`@a2a-js/sdk`）・Java（`a2a-java`）・Go（`a2a-go`）
 - LangGraph の A2A 対応
-- google-adk の `RemoteA2aAgent`（DAK の Consumer が使う。#312 で DAK 同士の委譲として確かめる）
+- google-adk の `RemoteA2aAgent`（DAK の Consumer が使う。DAK 同士の委譲として確かめる）
 
 ## 7. 別の A2A エージェントに任せる（Consumer の `a2a_peers`）
 
@@ -194,7 +194,7 @@ fake-LLM の構成の `agent-consumer` → `agent-peer`（カードの名前は 
 
 ### 会話の続き（context_id）
 
-PBI #767。DAK は `RemoteA2aAgent` に `A2aRemoteAgentConfig(forward_session_id_as_context_id="namespaced")` を渡す（`agent/dak_agent/a2a_peer_manager.py`。ADK 2.12 以上が前提で、`agent/pyproject.toml` が `google-adk>=2.12.0` を要求する）。
+DAK は `RemoteA2aAgent` に `A2aRemoteAgentConfig(forward_session_id_as_context_id="namespaced")` を渡す（`agent/dak_agent/a2a_peer_manager.py`。ADK 2.12 以上が前提で、`agent/pyproject.toml` が `google-adk>=2.12.0` を要求する）。
 
 - 相手に渡る `context_id` は、DAK のセッションの app・user・session_id から SHA-256 で作った値。同じ DAK のセッションの次のターンは同じ値になり、相手側の同じ会話として続く。別のセッション・別のユーザーからは別の値になる
 - 相手に渡らないのは DAK の生の `session_id`（と user_id）。`context_id` から元の値は引けない。相手の `context_id` を DAK の `session_id` として扱わない
@@ -207,7 +207,7 @@ PBI #767。DAK は `RemoteA2aAgent` に `A2aRemoteAgentConfig(forward_session_id
 
 ### カードの `skills` と sub-agent の説明
 
-PBI #639。相手にできることを、設定の `capabilities` に手で写さずにカードで交換する。
+相手にできることを、設定の `capabilities` に手で写さずにカードで交換する。
 
 **自分のカードの `skills`**: 起動時に読み込んだスキル（`AGENT_SKILLS_DIRS` のディレクトリの `SKILL.md`。未設定なら `agent/skills`）を、
 `agent/dak_agent/server.py` が ADK の読む前に `agent_card.py` の `add_skills_in_place` で `agent.json` の `skills` に名前順で 1 件ずつ並べる（`id` = `name` = スキル名、`description` = `SKILL.md` の description、`tags` = `["skill"]`。一覧は `SkillRegistry`）。
@@ -227,7 +227,7 @@ fake-LLM の構成では `agent-peer` が `/app/provider_skills` の `premium_se
 
 ### カードの署名と検証
 
-PBI #638。A2A 1.0 の署名付き Agent Card（仕様 §8.4。採否は [agent_discovery.md](agent_discovery.md) §6、PBI #318）。
+A2A 1.0 の署名付き Agent Card（仕様 §8.4。採否は [agent_discovery.md](agent_discovery.md) §6）。
 
 **自分のカードに署名する**（既定は署名しない）:
 
@@ -263,7 +263,7 @@ openssl ec -in card-signing.pem -pubout -out card-signing.pub.pem
 | `card signature: invalid (<例外の名前>)` | 署名はあるが通らない。改ざん・別の鍵・壊れた署名（`InvalidSignaturesError` に限らない） | warning | 設定の鍵では確かめられなかった。改ざん・別の鍵・途中で壊れたのどれかは区別しない（誰が書いたカードかは言えない） |
 | `card signature: unchecked (<理由>)` | 確かめていない。理由は `no card_public_key_file`（公開鍵を書いていない）か `card not fetched: <例外の名前>`（起動時にカードを取れなかった） | info | 確かめた結果が無い |
 
-検証の結果で接続を切らない。`invalid` と `unsigned` の相手も sub-agent に残り、任せるかはエージェントが決める（憲章の原則 1「System ENABLES, Agent DECIDES」、PBI #318 の決定）。
+検証の結果で接続を切らない。`invalid` と `unsigned` の相手も sub-agent に残り、任せるかはエージェントが決める（憲章の原則 1「System ENABLES, Agent DECIDES」。[agent_discovery.md](agent_discovery.md) §6 の決定）。
 運用者が止めたいときは、その相手のファイル（`agent_config.d/a2a_peers/<name>.yaml`。`agent_config.yaml` に書いたなら `a2a_peers` の項目）を外す。相手の公開鍵のファイルが読めないのは設定ミスとして起動を止める。
 
 fake-LLM の構成では、`compose/test/a2a.yml` の `card-keygen` が起動のときに `tests/integration/.keys/`（gitignore）に鍵の組が無ければ作り（新しい checkout と CI ではいつも新しい組）、`agent`・`agent-peer` がその鍵で署名し、`agent-consumer` が `agent-peer` を `verified` にする。
@@ -271,7 +271,7 @@ fake-LLM の構成では、`compose/test/a2a.yml` の `card-keygen` が起動の
 
 ## 8. 適合テスト（CI の a2a-tck）
 
-`.github/workflows/ci.yml` の `integration` ジョブが、統合テストの後に、同じ fake-LLM の構成の `agent` に a2a-tck を当てる（#313）。
+`.github/workflows/ci.yml` の `integration` ジョブが、統合テストの後に、同じ fake-LLM の構成の `agent` に a2a-tck を当てる。
 
 - 版: `A2A_TCK_REF`（ジョブの `env`）で a2a-tck のコミットを固定する。今は `263b9cfaf16a554bdfb166a7ba5b67716e946349`（§3 と同じ）
 - 範囲: MUST の要件だけ（`--level must`）、JSON-RPC だけ（`--transport jsonrpc`）。下の 6 テストを外し、残りが 1 つでも落ちたら CI を失敗にする

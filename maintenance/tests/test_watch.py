@@ -57,7 +57,7 @@ def test_propose_technologies_drops_same_title_in_one_run_and_caps():
     assert [p.title for p in proposals] == ["[tech-watch] Foo の採用検討", "[tech-watch] Baz の採用検討"]
 
 
-# #612 の提案と、それと内容が同じ #112・#322（開いた）、#611 の提案と閉じた #309 の写し。
+# 提案 2 件と、1 件目と内容が同じ開いた Issue 2 件、2 件目と内容が同じ閉じた Issue 1 件の写し。
 EXISTING = [
     {"number": 112, "state": "OPEN",
      "title": "要望: MCP 2026-07-28 仕様（ステートレスコア / MRTR / Tasks 拡張 / Apps）への追随"},

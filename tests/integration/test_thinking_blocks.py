@@ -1,5 +1,5 @@
 """A conversation with a model that returns signed thinking blocks keeps going
-after the request's earlier parts change (PBI #765).
+after the request's earlier parts change.
 
 Claude 5.5 answers 400 when a thinking block is sent back after the system
 instruction, the tools or an earlier turn changed. The fake LLM enforces that on

@@ -66,7 +66,7 @@ def test_collect_deps_cli_empty_input_is_an_empty_list(monkeypatch, capsys):
 
 def test_collect_deps_cli_explains_empty_or_broken_input(monkeypatch, capsys):
     """An upstream `gh pr list` failure leaves stdin empty; say so instead of a
-    bare JSONDecodeError traceback (the #157 symptom)."""
+    bare JSONDecodeError traceback."""
     for text in ("", "not json"):
         monkeypatch.setattr("sys.stdin", io.StringIO(text))
         assert main(["collect-deps"]) == 2

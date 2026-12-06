@@ -33,9 +33,9 @@ request (41039 tokens) exceeds the available context size (32768 tokens)
 | 大きなツール結果の退避 | 大きい結果をファイルへ退避してポインタを返す / Read の offset・limit | 標準機能なし（`after_tool_callback` プラグインと Artifact で組める） | **実装（本変更）**: `ContextHarnessPlugin` + `read_tool_output` |
 | ファイル操作ツール | `ls`/`read_file`/`write_file`/`edit_file`/`glob`/`grep` | `EnvironmentToolset`（read/write/edit/execute）、`ExecuteBashTool` | MCP の read/write/list/run/search（名前検索のみ）。本変更で出力上限と行範囲読み込みを追加 |
 | 計画 / TODO | `write_todos` | `PlanReActPlanner` / `BuiltInPlanner` | `planner`（確認必須・状態に残らない） |
-| サブエージェント（コンテキスト分離） | `task` ツール | `AgentTool`（子エージェントを独立コンテキストで実行し結果だけ返す） | A2A peer に加え、調査用の `AgentTool`（`dak_explorer`、#85）を実装。§3 の「調査サブエージェント」 |
+| サブエージェント（コンテキスト分離） | `task` ツール | `AgentTool`（子エージェントを独立コンテキストで実行し結果だけ返す） | A2A peer に加え、調査用の `AgentTool`（`dak_explorer`）を実装。§3 の「調査サブエージェント」 |
 | スキル（段階的開示） | Skills | `SkillToolset`（list/search/load skill、resource、script） | 独自 `SkillRegistry` + `enable_skill` |
-| ツール失敗からの回復 | リトライ / 自己修正 | `ReflectAndRetryToolPlugin` | `on_tool_error` で観測値化 + §3 の 0（繰り返しのガード）。未知のツール名は `{"observation": "unknown_tool", "candidates"}`（`difflib` で近い名前を最大 3 つ、#185）。ReflectAndRetry は不採用（`docs/design/reflect_retry_plugin.md`、#91） |
+| ツール失敗からの回復 | リトライ / 自己修正 | `ReflectAndRetryToolPlugin` | `on_tool_error` で観測値化 + §3 の 0（繰り返しのガード）。未知のツール名は `{"observation": "unknown_tool", "candidates"}`（`difflib` で近い名前を最大 3 つ）。ReflectAndRetry は不採用（`docs/design/reflect_retry_plugin.md`） |
 | プロンプトキャッシュ | Anthropic cache | `ContextCacheConfig`（2.8 で Anthropic のキャッシュブレークポイント対応） | 未使用 |
 | 中断・再開 | チェックポイント | `ResumabilityConfig` | 未使用 |
 | ベンダ製ハーネスの取り込み | — | `google.adk.labs.antigravity.AntigravityAgent`（Antigravity SDK の harness を ADK ノードとして包む。labs 扱い・Gemini 前提） | 不採用（マルチプロバイダ/ローカル LLM という憲章と合わない） |
@@ -51,7 +51,7 @@ request (41039 tokens) exceeds the available context size (32768 tokens)
 `agent/dak_agent/server.py` が `get_fast_api_app` で作る）は `app` のほうを優先して読み込む。安いものから順に 3 段で防ぎ、それでも超えたときの回復を 4 段目に置く。
 その手前で、止まらないツールの呼び出しそのものを 0 段目で止める。
 
-0. **ツール呼び出しのガード**（`ContextHarnessPlugin.before_tool_callback`、#170）
+0. **ツール呼び出しのガード**（`ContextHarnessPlugin.before_tool_callback`）
    - 小型モデルは同じツールを同じ引数で呼び続けやすい。次のどれかに当たったら、ツールを
      実行せずに理由付きの Observation（辞書）をツールの結果として返す。例外は投げない。
      - 同じ呼び出し（ツール名 + 引数の SHA-256）が `DAK_MAX_REPEATED_TOOL_CALLS`（既定 3）回を
@@ -65,16 +65,16 @@ request (41039 tokens) exceeds the available context size (32768 tokens)
    - 反復ではない連続した失敗（引数のスキーマ違反など）は、検査する側が
      `note_argument_violation(tool_context, invocation_id)` で数える。同じ上限
      （`DAK_MAX_REPEATED_TOOL_CALLS`）を超えて続くと `True` を返すので、呼び出し側は訂正のヒントの代わりに
-     止める Observation を返す。正常に実行できたら `note_call_success` で数え直す（#171）。
+     止める Observation を返す。正常に実行できたら `note_call_success` で数え直す。
    - 引数はほかのガードより先に、ツールの宣言のスキーマ（`parameters_json_schema`、無ければ `parameters`）で
      確かめる。必須の引数が無い・トップレベルの型が違う → 実行せずに
      `{"observation": "invalid_arguments", "tool", "errors", "hint"}`。違反は `note_argument_violation` で数え、
      上限を超えると hint に「繰り返したので止めた」を足す。検証を通って実行された呼び出しで数え直す。
-     ネストした中身は確かめない（`validate_tool_args`、#186）。
+     ネストした中身は確かめない（`validate_tool_args`）。
    - 圧縮を何度も挟む長い invocation でも、カウンタは state にあって圧縮では消えないので、呼び出し数の上限で
      有限回に止まる。`test_tool_loop_stops_at_step_limit_without_raising` が上限より 3 回多く呼び続ける台本モデルで、
      圧縮 2 回以上のあとに `step_limit_exceeded` が返り、例外が出ないことを確かめている。
-   - ツール定義を次のモデル呼び出しから外すことはしない（PBI #99 の決定ログ）。
+   - ツール定義を次のモデル呼び出しから外すことはしない。
 
 1. **ツール出力の上限**（`ContextHarnessPlugin.after_tool_callback`）
    - 上限を超えた結果は先頭 70% と末尾 30% のプレビューに置き換え、全文は Artifact
@@ -96,7 +96,7 @@ request (41039 tokens) exceeds the available context size (32768 tokens)
      置き換える。直近 4 イベントはそのまま残し、関数呼び出しと応答のペアは ADK が壊さない。
    - 要約プロンプトは「元の依頼の原文、調べ済みのファイルと事実、決定事項、残作業」を
      残すよう DAK 用に調整した。2 回目以降の圧縮では、ADK が前回の要約を要約対象の先頭に入れるので、
-     要約は作り直しではなく前回の要約の更新になる（`test_second_compaction_carries_forward_the_first_summary`、#103）。
+     要約は作り直しではなく前回の要約の更新になる（`test_second_compaction_carries_forward_the_first_summary`）。
    - 要約は ADK 標準の `LlmEventSummarizer` ではなく、DAK の `BudgetedEventSummarizer`
      が作る。要約リクエスト自身を窓に収め（§5）、失敗しても例外を投げない。
 3. **リクエストガード**（`ContextHarnessPlugin.before_model_callback`）
@@ -105,11 +105,11 @@ request (41039 tokens) exceeds the available context size (32768 tokens)
      （`--jinja`）はこれを `No user query found in messages` で拒否する（実機で確認。
      Anthropic も先頭がユーザーであることを要求する）。そこでユーザーの text ターンが
      無いときは、「以下の要約から作業を続けて」という短いユーザーターンを先頭に補う。
-   - 毎回、セッションの圧縮イベントを数え直して state の `dak_compaction_count` に書く（#103）。
+   - 毎回、セッションの圧縮イベントを数え直して state の `dak_compaction_count` に書く。
      `DAK_COMPACTION_WARNING_COUNT`（既定 3）回を超えたら `dak_recommend_new_session` を `true` にし、
      警告ログを 1 回出す（圧縮を重ねるほど答えの精度が落ちるので、新しいセッションを勧める印）。
      クライアントへの表示はまだ無く、state に書くところまで。
-   - 次に、古いツール結果を要約なしで剪定する（`prune_old_tool_results`、#102）。直近
+   - 次に、古いツール結果を要約なしで剪定する（`prune_old_tool_results`）。直近
      `DAK_PRUNE_PROTECT_USER_TURNS`（既定 2）件のユーザーターン（利用者のテキストを持つターン。
      ツール結果は数えない）以降は触らず、それより前のツール応答を新しい方から数えて
      `DAK_PRUNE_PROTECT_TOKENS`（既定: 窓の 20%）を超えた古い側を
@@ -123,18 +123,23 @@ request (41039 tokens) exceeds the available context size (32768 tokens)
      `[elided …]` に差し替える。ADK はセッションの Content をそのまま使うため、
      オブジェクトは書き換えずに差し替える。直近の tail（`DAK_TAIL_RESERVE_RATIO`、既定: 窓の 20%）は
      原文のまま残す。予算の切れ目がターンの途中なら、そのターンの始まり（利用者のテキスト）まで
-     広げる（`_tail_keep_count`、#103）ので、ターンを途中で切らない。ただし広げた tail がリクエストの
+     広げる（`_tail_keep_count`）ので、ターンを途中で切らない。ただし広げた tail がリクエストの
      予算（固定部分を除く）を超えるとき（1 ターンの長いツールループ）は広げず、予算の切れ目で切る
      （ガードがそのターンの古い側を縮められるように）。
    - 上の 3 パス（thought・ツール応答・長い text）でもなお予算を超えるとき（古いツール応答が既に `[elided …]` でも呼び出しの数だけ積み上がる長いツールループ）は、4 つ目のパスで古い順に function_call の発話とその応答の発話を**組で**取り除き（呼び出しと応答の対応を崩さない）、件数を `[N earlier tool calls omitted]` の text パートにして最初の user 発話に足す（別の発話にしないので user/model の交互の並びは崩れない）。最初の依頼・圧縮の要約・直近 `keep_last` は畳まない（`_fold_tool_pairs`）。
-   - 署名付きの thought（Anthropic/Gemini）は不透明な状態なので、省略では落とさず残す。ただし
+     - function_call の発話は、role が model で function_call を 1 つ以上含み function_response を含まない発話（`_is_call_turn`）。text や thought のパートが一緒にあっても（text とツール呼び出しを同じ発話で返すモデル、署名付き thought を付けるモデル）組で畳み、その text と thought は手順ごと消える。text だけ残すと応答の発話を消した後に model の発話が 2 つ続くので、残さない。
+     - 畳んだリクエストをもう一度畳むとき（4 の再試行は同じリクエストに予算を絞ってこのパスをかけ直す）は、前の印のパートを外し、前の件数と今回の件数の合計を書いた印 1 つを同じ発話に置く。印のパートは 1 つのまま。
+   - 署名付きの thought（Anthropic/Gemini）は不透明な状態なので、1〜3 パスの省略では落とさず残す。4 つ目の
+     パスは署名付きの thought を持つ手順も組ごと取り除くが、残る手順の署名には触れない（消えるのは畳んだ
+     手順の署名だけ。手順を畳みの対象から外すと、署名を付けるモデルの長いツールループが予算を超えたまま
+     送られる）。手順ごと消したリクエストを Gemini の実プロバイダーが受け入れるかは未検証。ただし
      Anthropic のモデルで前の部分（system・tools・前のターン）が前回のリクエストから変わったリクエストでは、
-     署名付きの thought を落とす（Claude 5.5 の thinking block の規則、#765。下の「Claude 5.5 の
+     署名付きの thought を落とす（Claude 5.5 の thinking block の規則。下の「Claude 5.5 の
      thinking block の規則」節）。Gemini は変わっても残す。
    - 見積もりは **CJK を 1 文字 = 1 トークン**で数える。単純な `len // 4` では日本語で
      3〜4 倍の過小評価になる。
    - 固定部分（system 指示 + tools）の tools は、実際に送る OpenAI 形式（`{"type":"function","function":{name,description,parameters}}`）で宣言ごとに数える（`_declaration_request_tokens`）。genai の `model_dump_json` は型名や鍵の形が違い、数えるとずれる（組めない宣言だけ従来の `model_dump_json` に落とす）。OpenAI 形式には結果のスキーマの欄が無く、LiteLLM はそれを description に書き足して送る（1024 文字まで）ので、その分も数える。単体テストは ADK の変換関数の出力と見積りを比べ、版を上げて送る形が変わったら落ちる。
-4. **超過からの回復**（`ContextHarnessPlugin.on_model_error_callback`、#88）
+4. **超過からの回復**（`ContextHarnessPlugin.on_model_error_callback`）
    - 見積もりの誤差や巨大な system instruction で、モデルがそれでも窓超過のエラー
      （`is_context_overflow_error` が判定する各社の文面）を返したときだけ働く。
      予算を半分ずつ絞って 3 と同じ差し替えをかけ、同じモデルを直接呼び直す。
@@ -260,37 +265,37 @@ Ollama の `*context_length` はモデルが学習した最大の長さで、Oll
   （例: `read_file` 14,947 → 4,915 文字）と invocation 内での圧縮が働くことを確認した。
 - 1 の不具合を再発させないため、`AdaptiveAgent` のテストは `session.events` を使う形に改めた。
 
-### 計画と進捗（`write_todos` / `read_plan`、#87）
+### 計画と進捗（`write_todos` / `read_plan`）
 
 - 計画の各項目と進捗（`pending` / `in_progress` / `done`）はセッション state の `dak_todos` に置く。圧縮は履歴だけを要約に置き換え、state には触れないので、計画は残る。
 - 指示は state から組み直され、最後に `# Current Plan` として計画が入る。組み直すのは呼び出しの始めと、`write_todos` の直後。そのため、長い呼び出しの途中で書いた計画も、次のモデル呼び出しから見える。
-- 指示に入れる計画は、窓の 5%（1,000〜8,000 文字、`HarnessSettings.plan_chars`）までにする（#364）。超えたら、まず done の項目を件数の 1 行にまとめ、それでも超えたら項目の区切りで切って `read_plan` を案内する（先頭の未完了の項目は、長くても途中で切って必ず見せる）。state の計画と `read_plan` はこの上限で切り詰めない。ただし `read_plan` の結果も、ほかのツールと同じくツール出力の上限を受け、長ければ `read_tool_output` でページ送りする。
+- 指示に入れる計画は、窓の 5%（1,000〜8,000 文字、`HarnessSettings.plan_chars`）までにする。超えたら、まず done の項目を件数の 1 行にまとめ、それでも超えたら項目の区切りで切って `read_plan` を案内する（先頭の未完了の項目は、長くても途中で切って必ず見せる）。state の計画と `read_plan` はこの上限で切り詰めない。ただし `read_plan` の結果も、ほかのツールと同じくツール出力の上限を受け、長ければ `read_tool_output` でページ送りする。
 - `planner`（Ulysses Pact）は「これから使ってよいツール」を絞るもので、進捗は持たない。`write_todos` / `read_plan` は Pact で絞っていても常に呼べる。
 - 検証: `test_harness.py::test_plan_survives_compaction`（圧縮後の最後のリクエストに計画がある）、`test_ulysses_pact.py::test_planner_restriction_does_not_block_write_todos_and_read_plan`。
 
-### 元の依頼（#103）
+### 元の依頼
 
 - セッションの最初のユーザー発話（テキストのパートを改行でつないだもの）を、最初の呼び出しの始めに state の `dak_original_request` へ一度だけ保存する。後のターンで上書きしない。
 - 指示は計画と同じく state から組み直され、`# Current Plan` の後に `# Original Request` として入る。要約の `User request` 節はモデルの出来に左右されるが、こちらは圧縮の出来によらず残る。
 - 計画と同じく、利用者が書いた文なので ADK の `{var}` 置換を通さない。長さは計画と同じ上限（`HarnessSettings.plan_chars`）で切り、切ったら `[truncated — call read_original_request for the full text]` を付ける。全文は組み込みツール `read_original_request` が state から返す（`read_plan` と同じく Pact で絞っていても呼べる）。`dak:instruction` を渡した呼び出しには入れない（指示全体を置き換えるため）。
 - 検証: `test_adaptive_agent.py::test_original_request_reaches_later_turns_verbatim`（2 ターン目の指示に 1 ターン目の発話がそのまま入る）。
 
-### 残量の確認（`get_context_remaining`、#113）
+### 残量の確認（`get_context_remaining`）
 
 - ハーネスが有効なとき、組み込みツール `get_context_remaining` でモデル自身が残量を確かめられる（Pact で絞っていても呼べる）。返すのは、推定使用量 `estimated_tokens`、窓 `context_window`、出力の予約を引いた `usable_context_tokens` と残量 `remaining_tokens`、圧縮回数 `compaction_count`（`dak_compaction_count`）、`recommend_new_session`（`dak_recommend_new_session`）。
-- しきい値は 2 つを分けて返す。`auto_compact_threshold`（`DAK_COMPACTION_THRESHOLD_RATIO`、既定 窓の 60%）は古い履歴の要約が始まるところ、`hard_limit`（`DAK_REQUEST_BUDGET_RATIO`、既定 85%）はリクエストから古いツール結果を削る最終ガード。どちらの値も出力の予約では変えない。窓・使える量・ハード上限は、リクエストガードと同じくその呼び出しのモデル（`dak:model`、#138）のもの。自動圧縮のしきい値は起動時のモデルのまま（ADK の圧縮の設定は App を組むときに決まる）。
+- しきい値は 2 つを分けて返す。`auto_compact_threshold`（`DAK_COMPACTION_THRESHOLD_RATIO`、既定 窓の 60%）は古い履歴の要約が始まるところ、`hard_limit`（`DAK_REQUEST_BUDGET_RATIO`、既定 85%）はリクエストから古いツール結果を削る最終ガード。どちらの値も出力の予約では変えない。窓・使える量・ハード上限は、リクエストガードと同じくその呼び出しのモデル（`dak:model`）のもの。自動圧縮のしきい値は起動時のモデルのまま（ADK の圧縮の設定は App を組むときに決まる）。
 - 推定使用量は、セッションのイベントから次のリクエストの履歴を ADK と同じ規則で見積もる（圧縮された範囲の生のイベントは要約の分だけ数え、大きな圧縮に含まれる圧縮は数えない）。指示とツール宣言は含まない。
 - 検証: `test_harness.py::TestGetContextRemainingTool`。
 
-### 引き継ぎ情報（`write_handoff`、#114）
+### 引き継ぎ情報（`write_handoff`）
 
 - 長い作業を文脈のリセット後に続けるための引き継ぎ情報（目的・完了・決定・次の作業・ファイル・未解決事項）を、組み込みツール `write_handoff` が state の `dak_handoff` に置く。
 - 指示は計画と同じく state から組み直され、`# Original Request` の後に `# Handoff` として入る。組み直すのは呼び出しの始めと、`write_handoff` の直後。モデルが書いた文なので `{var}` 置換を通さない。長さは計画と同じ上限（`HarnessSettings.plan_chars`）で切り、切ったら `[truncated — call read_handoff for the full text]` を付ける。全文は組み込みツール `read_handoff` が state から返す（`write_handoff` と `read_handoff` は Pact で絞っていても呼べる）。`dak:instruction` を渡した呼び出しには入れない。
 - 組み直しは呼び出しごとに state からなので、どこから来た呼び出しかを区別しない。同じセッションを A2A（ADK の `A2aAgentExecutor`。A2A の context がセッションになる）や、再起動した別のプロセスから続けても、保存済みの handoff が入る。
-- リセットの材料は `harness.build_reset_compaction(events, handoff_text, original_request_text)`。渡したイベントの範囲全体を覆う ADK の `EventCompaction` を返し、中身は `User request: <元の依頼>` と handoff の文だけ。これを `actions.compaction` に持つイベントをセッションに足すと、以降のリクエストはその範囲の生の履歴（ツールの結果も）の代わりにこの 2 つから組まれる。新しいリセットの仕組みは作らず、自動の圧縮と同じ ADK の圧縮イベントを使う。呼び出す口は組み込みツール `new_context`（#113、Pact で絞っていても呼べる）。モデルが節目で `write_handoff` の後に呼ぶと、それまでのセッションのイベント全体を覆うこの圧縮をツール応答のイベントの `actions.compaction` に載せ、続くリクエストは元の依頼と handoff から組まれる。handoff が無ければ何もせず、先に `write_handoff` を呼ぶよう答える。
+- リセットの材料は `harness.build_reset_compaction(events, handoff_text, original_request_text)`。渡したイベントの範囲全体を覆う ADK の `EventCompaction` を返し、中身は `User request: <元の依頼>` と handoff の文だけ。これを `actions.compaction` に持つイベントをセッションに足すと、以降のリクエストはその範囲の生の履歴（ツールの結果も）の代わりにこの 2 つから組まれる。新しいリセットの仕組みは作らず、自動の圧縮と同じ ADK の圧縮イベントを使う。呼び出す口は組み込みツール `new_context`（Pact で絞っていても呼べる）。モデルが節目で `write_handoff` の後に呼ぶと、それまでのセッションのイベント全体を覆うこの圧縮をツール応答のイベントの `actions.compaction` に載せ、続くリクエストは元の依頼と handoff から組まれる。handoff が無ければ何もせず、先に `write_handoff` を呼ぶよう答える。
 - 検証: `test_adaptive_agent.py::test_saved_handoff_reaches_a_resumed_session_in_a_new_process_verbatim`、`test_adaptive_agent.py::test_saved_handoff_reaches_a_turn_that_comes_over_a2a`、`test_adaptive_agent.py::test_handoff_written_mid_invocation_reaches_the_next_model_call`、`test_harness.py::test_reset_compaction_lets_the_scripted_task_complete_from_handoff_alone`、`test_harness.py::test_build_reset_compaction_covers_full_range`、`test_harness.py::TestNewContextTool`、`test_harness.py::test_new_context_tool_call_lets_the_scripted_task_continue_from_handoff`。
 
-### プロジェクトの指示（`get_project_instructions`、#115）
+### プロジェクトの指示（`get_project_instructions`）
 
 - 作業ツリーの `AGENTS.md` / `CLAUDE.md` / `CONTEXT.md` を、mcp-server のツール `get_project_instructions(path=".")` が読む。ワークスペースのルート（`/projects`）から `path` へ降りながら、各ディレクトリで `AGENTS.md` → `CLAUDE.md` → `CONTEXT.md` の最初の 1 件を採り、`--- <dir>/<file> ---` の区切りでルート側から連結する（深い方が後ろ＝優先）。合計 `MCP_INSTRUCTIONS_MAX_BYTES`（既定 32768 バイト）で切り、`[truncated: …]` を付ける。
 - 信頼: `MCP_TRUSTED_WORKSPACE_PREFIXES`（`/projects` からの相対、`:` 区切り、既定 `.` = マウント全体）の外のパス、ワークスペースの外（`..`、絶対パス、外へ向くシンボリックリンク）は何も開かず `[not read: …]` を返す。プレフィックスの外にある祖先ディレクトリの指示ファイルも読まない。読むのはいつもサーバの `/projects` で、`SANDBOX_MODE` のセッションのワークスペース（モデルが書いたファイル）は読まない。
@@ -298,32 +303,32 @@ Ollama の `*context_length` はモデルが学習した最大の長さで、Oll
 - 指示には計画の前に `# Project Instructions` として入る。ファイルの文なので `{var}` 置換を通さない。長さは計画と同じ上限（`HarnessSettings.plan_chars`）で切り、切ったら `[truncated — call get_project_instructions for the full text]` を付ける。`dak:instruction` を渡した呼び出しには入れない。
 - 検証: `mcp-server/tests/test_project_instructions.py`、`test_adaptive_agent.py -k project_instructions`。
 
-### セッションをまたぐ記憶（`save_memory` / `load_memory`、#116）
+### セッションをまたぐ記憶（`save_memory` / `load_memory`）
 
 - 保存はモデルが明示的に `save_memory(text, scope)` を呼んだときだけ。`scope` は `user`（利用者の好み・癖）か `project`（この作業場所の決まり・コマンド）で、mcp-server がサーバの `/projects` の `.dak/memory/user.md` / `project.md` に追記する（スコープごとに別のファイルなので混ざらない。`/.dak/memory/` は `.gitignore` 済み）。既定の権限では承認を求める（`permission.py` の `default` の `ask`）。「常に許可」と答えると、そのセッションの以降の保存は内容を問わず承認なしで通る。要約・重複排除はしない。整理は利用者がファイルを直接直す。
-- 記憶は mcp-server 1 つにつき user / project の 1 組で、利用者・セッション（`X-DAK-Session-Key`）・sandbox を区別せず、その mcp-server を使う全員が同じファイルを読み書きする。DAK の記憶は単一利用者の運用を前提にしている。ある利用者が保存した記憶は、ほかの利用者のセッションの `# Remembered Context` にも入る。複数の利用者で使うなら、利用者ごとに mcp-server（とその `/projects`）を分ける（#939）。
+- 記憶は mcp-server 1 つにつき user / project の 1 組で、利用者・セッション（`X-DAK-Session-Key`）・sandbox を区別せず、その mcp-server を使う全員が同じファイルを読み書きする。DAK の記憶は単一利用者の運用を前提にしている。ある利用者が保存した記憶は、ほかの利用者のセッションの `# Remembered Context` にも入る。複数の利用者で使うなら、利用者ごとに mcp-server（とその `/projects`）を分ける。
 - 読むのは `load_memory(scope)`。`MCP_MEMORY_MAX_CHARS`（既定 8000 文字）を超えたら新しい方（ファイルの末尾）を残し、古い方は `[truncated: … kept in .dak/memory/<scope>.md …]` としてファイルにあると伝える。`scope` が空なら両方を `# User Memory` / `# Project Memory` の見出しで、それぞれ上限の半分ずつ返す。`SANDBOX_MODE` のどのモードでもサーバの `/projects` を使う（`docs/design/session-sandbox.md` の例外）。
 - agent はプロジェクトの指示と同じく、毎 invocation の始めに `load_memory(scope="")` を 1 回だけ自分で呼び（`_inject_memory`。`_inject_project_instructions` の直後）、結果を state の `dak_loaded_memory` に置く。空なら `None` にして消し、失敗・エラーの結果（`isError`、`Error loading memory`）では前の値を残し、変わったときだけ書く。呼ばない場合（古い mcp-server、既定の MCP サーバが無い、拒否される呼び出し、`dak:instruction`）もプロジェクトの指示と同じ。
 - 指示には Project Instructions の後ろ、計画の前に `# Remembered Context` として入る。モデルが書いた文なので `{var}` 置換を通さない。上限は mcp-server がかけたもので、agent では切らない（窓に合わせて `plan_chars` で切ると、user → project の順に連結した文のどちらかのスコープが消える。プロジェクトの指示のように先頭を残せば project、新しい方を残せば user）。窓の小さいモデル（8K 前後）では既定の 8000 文字が窓の大きな割合になるので、`MCP_MEMORY_MAX_CHARS` を下げる。
 - 検証: `mcp-server/tests/test_memory.py`、`test_adaptive_agent.py -k "memory or remembered"`。
 
-### 調査サブエージェント（`dak_explorer`、#85）
+### 調査サブエージェント（`dak_explorer`）
 
 - 広い調査（多数のファイルの走査・要約）を、読み取り専用のサブエージェント `dak_explorer` に委譲できる（`agent/dak_agent/explorer.py`）。ADK の `AgentTool` で包んで `root_agent` のツールに入れ、指示の末尾に「広い調査は `dak_explorer` に委譲する」の 1 文を足す。呼び出し元が `dak:tools` でツールを絞ったときは、名指ししたときだけ使える。
 - `dak_explorer` は同じプロセスの中で、親がその呼び出しで使うモデル（`dak:model` で選んだモデルも）で動き、既定の MCP サーバの読み取り専用ツール（`read_file` / `list_files` / `search_files` / `grep` / `deep_think`）だけを持つ。`AgentTool` が別のセッションで走らせるので、ツールの生出力は親のセッションにもモデル要求にも入らず、最終回答だけがツール結果になる。
-- サブエージェントの MCP 呼び出しは親のセッションの `X-DAK-Session-Key` を使うので、隔離環境（`SANDBOX_MODE=inproc`）でも親と同じ作業場所を読む（#527）。キーは親の呼び出しの `user_id` と `session_id` からだけ作り、セッションの state では渡さない（`AgentTool` は親の state を子に写すので、state を書ける呼び出し元が他人のキーを名乗れてしまう）。
+- サブエージェントの MCP 呼び出しは親のセッションの `X-DAK-Session-Key` を使うので、隔離環境（`SANDBOX_MODE=inproc`）でも親と同じ作業場所を読む。キーは親の呼び出しの `user_id` と `session_id` からだけ作り、セッションの state では渡さない（`AgentTool` は親の state を子に写すので、state を書ける呼び出し元が他人のキーを名乗れてしまう）。
 - A2A peer（`RemoteA2aAgent`、`agent/dak_agent/a2a_peer_manager.py`）は別のプロセスの別のエージェントで、`transfer_to_agent` で会話ごと渡し、書き込みも含めて自分のツールと設定で自律的に動く。
 - 使い分け: 同じ会話の中で一時的に調査だけを分離したいときは `dak_explorer`、別のエージェントに任せて独立して動かしたいとき（そのエージェントにしか無いツールや権限が要るときも）は A2A peer。
-- 確認の要る読み取り（既定では `*.env`）は親のセッションに `dak_explorer` の承認の保留として出る。hint に中の呼び出し（ツール名と引数）が入り、承認すると読み、拒否すると読まない。`always` の継続許可は親のセッションに残る。子のセッションは親と同じ session service の app `dak_explorer` に置き、終わったら消す（#535）。
-- 承認で再開した後にサブエージェントがもう一度確認を求めたときも、`dak_explorer` 自体を `ask` にした規則で承認した呼び出しの中の確認も、同じく親のセッションの保留になる（PR #680 のレビュー）。
+- 確認の要る読み取り（既定では `*.env`）は親のセッションに `dak_explorer` の承認の保留として出る。hint に中の呼び出し（ツール名と引数）が入り、承認すると読み、拒否すると読まない。`always` の継続許可は親のセッションに残る。子のセッションは親と同じ session service の app `dak_explorer` に置き、終わったら消す。
+- 承認で再開した後にサブエージェントがもう一度確認を求めたときも、`dak_explorer` 自体を `ask` にした規則で承認した呼び出しの中の確認も、同じく親のセッションの保留になる。
 - 検証: `agent/tests/test_explorer.py`（親のモデル要求とセッションに生出力が入らず結論だけが入る、読み取り専用のツールだけ、親の呼び出しのモデルで動く、MCP 呼び出しが親のセッションのキーを使い 2 セッションのキーが混ざらない `test_explorer_uses_the_parent_session_key_on_its_mcp_calls`、中の確認を親のセッションで承認・拒否できる `test_explorer_confirmation_is_answered_in_the_parent_session`、`always` が親のセッションに残る `test_explorer_always_approval_reaches_the_parent_state`、再開後の確認も保留になる `test_explorer_asks_again_after_it_was_resumed`、`dak_explorer` 自体の承認で調査を始める `test_explorer_starts_when_its_own_call_was_approved`）。
 
-### 承認の保留と reply（#100）
+### 承認の保留と reply
 
 承認待ち（ツールの確認）と質問待ち（`ask_question`）を、どのクライアントからでも一覧して答えられる。
 設計と根拠は `docs/design/approval-queue.md`。保留は ADK のセッションのイベントそのもので、別に保存しない。
 入口は `agent/dak_agent/server.py`（ADK の FastAPI アプリに 3 本を足す。ADK の REST を同じプロセスの中で呼ぶ）。
-`dak_explorer` の中の確認も、`tool_name: dak_explorer` の 1 件として並ぶ（答えは中の全部の呼び出しに効く。#535）。
+`dak_explorer` の中の確認も、`tool_name: dak_explorer` の 1 件として並ぶ（答えは中の全部の呼び出しに効く）。
 
 | エンドポイント | 中身 |
 |---|---|
@@ -334,7 +339,7 @@ Ollama の `*context_length` はモデルが学習した最大の長さで、Oll
 | 答え | モデルに届く Observation |
 |---|---|
 | `once` | ツールの実行結果 |
-| `always` | ツールの実行結果。`PermissionPlugin` が `payload.mode: "always"` を読んで継続許可を保存する（#178） |
+| `always` | ツールの実行結果。`PermissionPlugin` が `payload.mode: "always"` を読んで継続許可を保存する |
 | `reject` + `reason` | `{"observation": "denied_by_user", "reason": ...}`（`AdaptiveAgent._restore_reject_reason`） |
 | `timed_out` | `{"observation": "timed_out"}`。`DAK_APPROVAL_TIMEOUT_SECONDS`（既定 900）を過ぎた承認に reply すると、その答えの代わりに流し、HTTP は `409`。一覧（GET / SSE）は示すだけで消費しない |
 
@@ -344,7 +349,7 @@ MRTR（MCP 2026-07-28、SEP-2322）との対応: 保留の 1 件 ↔ `InputRequi
 
 確認を求めるのは、`PermissionPlugin` の規則が `ask` になる MCP のツール（既定の MCP サーバの書き込み・コマンドなど。`agent/dak_agent/permission.py` の `DEFAULT_RULES`）と、`DAK_PLANNER_REQUIRE_CONFIRMATION=true` のときの `planner`。どちらも同じ `adk_request_confirmation` の形なので、一覧と reply は区別しない。拒否は `PermissionPlugin` も ADK と同じ固定文言で返すので、理由は同じ `_restore_reject_reason` でモデルに届く。
 
-### hooks（PreToolUse / PostToolUse / Stop、#107）
+### hooks（PreToolUse / PostToolUse / Stop）
 
 運用者がコードを触らずに、ツール呼び出しを監査・拒否・書き換えできる口。既定は無し（`DAK_HOOKS` を設定したときだけ起動する）。
 実装は `agent/dak_agent/hooks.py`（読み込みと実行）と `ContextHarnessPlugin`（結線）。
@@ -387,7 +392,7 @@ MRTR（MCP 2026-07-28、SEP-2322）との対応: 保留の 1 件 ↔ `InputRequi
 - **Stop は監査・通知専用で、止められない。** ADK の `after_run_callback` は戻り値が `None` 固定で、Claude Code の Stop hook のように拒否してエージェントを続けさせることができない。拒否やエラーが返っても警告をログに出すだけ。ADK は実行がエラーで終わったときは `after_run_callback` を呼ばないので、Stop も起動しない（全実行の記録には使えない）。Stop は最後のイベントの後、応答のストリームを閉じる前に動くので、遅い hook はその間ストリームを開いたままにする（`timeout` を短くする）
 - 検証: `agent/tests/test_hooks.py`（読み込み・exit 2・JSON の拒否・書き換え・タイムアウト・Claude Code 用スクリプトの互換）、`agent/tests/test_harness.py::TestContextHarnessPluginHooks`（結線、Stop がブロックしないこと）
 
-## Claude 5.5 の thinking block の規則（#765）
+## Claude 5.5 の thinking block の規則
 
 **規則**（出典: Anthropic の release notes、2026-10-07、Claude Haiku 5.5 の公開と移行の注意）:
 `system`・`tools`・前のターンを変えたあとに thinking block を送り返すと 400 が返る。
@@ -413,7 +418,7 @@ Anthropic API では確かめていない。課金を伴うため）:
 state に書く（落とした後の形なので、変更のあとの呼び出しでも毎回落とす。message threads（`DAK_ANTHROPIC_MESSAGE_THREADS`）で continue にするときも、書くのは差分に切る前の全文の形で、送った本文より大きい）。サイズ超過の再試行
 （`on_model_error_callback`）で省略したときも落とす。変わっていなければ残す。digest は key の順番を整えない（プロバイダが見る順番のまま）。
 モード切替・圧縮・省略・刈り込みのどれで変わっても同じ経路で扱う。前の部分を変えないように
-モード切替・圧縮を作り替えることはしていない（モード切替を残すかは #92）。
+モード切替・圧縮を作り替えることはしていない（モード切替の扱いは `docs/design/mode_switching_value.md` の 5 章）。
 
 **Gemini**: 署名付きの thought の扱いは変えていない（前の部分が変わっても残す。
 `test_signed_thoughts_kept_for_gemini_when_prefix_changes`）。
@@ -428,41 +433,41 @@ system・tools・前のターンのどれかが変わったのに署名付きの
 各項目は GitHub Issue 化して非公開の管理表で管理している。
 
 > 2026-09 追記: Codex CLI / OpenCode / Gemini CLI / Goose / Claude Code ほかの OSS ハーネスを実装レベルで
-> 調査し、追加のバックログ（#99〜#118、Epic #119）を起票した。調査本文と横断比較は
-> `docs/comparison/harness-survey-2026-09/README.md`。下表の #85〜#94 にも設計参照をコメントで追記済み。
+> 調査した。調査本文と横断比較は
+> `docs/comparison/harness-survey-2026-09/README.md`。
 
-| 優先 | 項目 | 狙い | 関連 |
-|---|---|---|---|
-| ~~P1~~ | ~~**調査用サブエージェント（`AgentTool`）**~~ | **済み（#85）**: `dak_explorer`。§3 の「調査サブエージェント」。隔離環境で親と同じ作業場所を読む（済み、#527）、中の確認を親で承認する（済み、#535） | #85, #527, #535 |
-| P1 | **内容検索ツール（grep）と行番号付き読み込み** | 今の `search_files` はファイル名しか検索できず、中身を探すにはファイル全体を読むしかない。`grep(pattern, path, glob)` と `edit_file`（文字列置換）を足すか、ADK `EnvironmentToolset` への移行を検討 | #86, #16, #20 |
-| ~~P1~~ | ~~**TODO ツール（セッション state に保存）**~~ | **済み（#87）**: `write_todos` / `read_plan`。上の「計画と進捗」 | #87, #21 |
-| ~~P2~~ | ~~**コンテキスト超過からの回復**~~ | **済み（#88）**: 圧縮側は §5、モデル呼び出し側は §3 の 4（予算を絞って有限回呼び直し、尽きたら説明文で終える） | #88 |
-| ~~P2~~ | ~~**窓サイズの自動検出**~~ | **済み（#89）**: 上の「設定（環境変数）」。llama.cpp の `/props`・Ollama の `/api/show` から窓を取る | #89 |
-| P2 | **`SkillToolset` への移行** | 独自の `SkillRegistry`/`enable_skill` を ADK 標準（Agent Skills 仕様・段階的開示・リソース読み込み）に寄せ、保守コストを下げる | #90, #81 |
-| ~~P2~~ | ~~**ツール失敗の自己修正**~~ | **済み（#91）**: 比べて不採用。理由と上限・停止条件は `docs/design/reflect_retry_plugin.md` | #91 |
-| P2 | **モード切替の整理** | 圧縮とスキルで役割の多くが代替されたので、Meta-LLM によるモード切替を残すかどうかを評価で判断する（動的ツール削減 #81 と合わせて検討） | #92, #81 |
-| P3 | **長時間タスクの評価** | nightly-eval に「リポジトリ調査」系の長いゴールデンシナリオを加え、窓超過率・圧縮回数・トークン数を Langfuse の指標で追う | #93, #5, #71 |
-| P3 | **プロンプトキャッシュ** | `ContextCacheConfig`（Gemini/Anthropic）でコストと遅延を下げる | #94 |
-| P3 | **サンドボックス** | ファイル・コマンド系ツールの分離 | #20, #31, #43, #80 |
+| 優先 | 項目 | 狙い |
+|---|---|---|
+| ~~P1~~ | ~~**調査用サブエージェント（`AgentTool`）**~~ | **済み**: `dak_explorer`。§3 の「調査サブエージェント」。隔離環境で親と同じ作業場所を読む（済み）、中の確認を親で承認する（済み） |
+| P1 | **内容検索ツール（grep）と行番号付き読み込み** | 今の `search_files` はファイル名しか検索できず、中身を探すにはファイル全体を読むしかない。`grep(pattern, path, glob)` と `edit_file`（文字列置換）を足すか、ADK `EnvironmentToolset` への移行を検討 |
+| ~~P1~~ | ~~**TODO ツール（セッション state に保存）**~~ | **済み**: `write_todos` / `read_plan`。上の「計画と進捗」 |
+| ~~P2~~ | ~~**コンテキスト超過からの回復**~~ | **済み**: 圧縮側は §5、モデル呼び出し側は §3 の 4（予算を絞って有限回呼び直し、尽きたら説明文で終える） |
+| ~~P2~~ | ~~**窓サイズの自動検出**~~ | **済み**: 上の「設定（環境変数）」。llama.cpp の `/props`・Ollama の `/api/show` から窓を取る |
+| P2 | **`SkillToolset` への移行** | 独自の `SkillRegistry`/`enable_skill` を ADK 標準（Agent Skills 仕様・段階的開示・リソース読み込み）に寄せ、保守コストを下げる |
+| ~~P2~~ | ~~**ツール失敗の自己修正**~~ | **済み**: 比べて不採用。理由と上限・停止条件は `docs/design/reflect_retry_plugin.md` |
+| P2 | **モード切替の整理** | 圧縮とスキルで役割の多くが代替されたので、Meta-LLM によるモード切替を残すかどうかを評価で判断する（動的ツール削減と合わせて検討） |
+| P3 | **長時間タスクの評価** | nightly-eval に「リポジトリ調査」系の長いゴールデンシナリオを加え、窓超過率・圧縮回数・トークン数を Langfuse の指標で追う |
+| P3 | **プロンプトキャッシュ** | `ContextCacheConfig`（Gemini/Anthropic）でコストと遅延を下げる |
+| P3 | **サンドボックス** | ファイル・コマンド系ツールの分離 |
 
-P3 の「プロンプトキャッシュ」について決めたこと（既定で有効にするかは `docs/design/prompt_cache_evaluation.md`、#94。先頭の安定は #105）:
+P3 の「プロンプトキャッシュ」について決めたこと（既定で有効にするかは `docs/design/prompt_cache_evaluation.md`）:
 
-- **圧縮の要約リクエストにはキャッシュの書き込みを求めない**（#266）: 要約器（`BudgetedEventSummarizer`）が送るのは毎回内容が変わる一回限りのプロンプトで、後のリクエストと先頭を共有しない。書き込んでも再利用されず、書き込みの割増しだけが乗る。今の要約器は自分で `LlmRequest` を組むので、App がキャッシュを有効にしても `cache_config` は `None` のままで、キャッシュの印（`cache_control` など）は付かない（`agent/tests/test_context_cache_interaction.py` の `test_cache_config_survives_compaction` が固定）。印に依らずプロバイダが自動でキャッシュするもの（OpenAI の自動キャッシュ、Gemini の暗黙のキャッシュ。`docs/design/prompt_cache_evaluation.md` の 5 章）はこの方針の外で、DAK からは抑えていない。プロバイダ側で明示的に抑える必要が出たら #94 で扱う
-- **モード切替の前後で、キャッシュが効くために変えたくない先頭と、変わってよい末尾**（#264）: プレフィックスキャッシュは先頭から一致する所までしか効かない。変えたくないのは先頭に来る **system 指示とツール定義**（OpenAI 形式の本文では messages[0] の system と `tools`）と、**履歴の古い部分**。変わってよいのは**末尾**（最新のユーザー発話、ツールの結果、差分で注入する情報）だけ。今の `switch_mode` はこの境界を守らない: Meta-Agent の出力で system 指示を丸ごと作り直し、ツール集合も選び直す（列挙してマスクする方式ではない）。`tests/integration/test_mode_cache_prefix.py` の台本（ファイルを読むモードへの切替）では、system 指示の共通の先頭は 0 文字で、ツールは `read_file` が加わった。テストはツール集合が変わることを固定しており、変わらなくなったら落ちる。Meta-Agent が前と同じ指示とツールを選べば先頭は変わらないが、指示は毎回モデルが生成するので一致は当てにできない。計画の書き換えも system 指示を変える（`docs/design/prompt_cache_evaluation.md` の 3 章）。先頭を安定させるか、モード切替を残すかは #92 で決める
-- **nightly ではキャッシュのヒット率を記録しない**（#265、2026-10-07 の決定）: nightly-eval（#822 でやめた workflow）は Ollama を LiteLLM の `ollama_chat` 経路で呼ぶ。litellm 1.102.0 はこの経路で usage の `prompt_tokens` に Ollama の `prompt_eval_count` を入れるだけで、キャッシュから読んだトークン数（`prompt_tokens_details.cached_tokens`）を埋めない（`litellm/llms/ollama/chat/transformation.py` の usage の組み立て）。ADK はその欄を `usage_metadata.cached_content_token_count` に写す（`google/adk/models/lite_llm.py` の `_extract_cached_prompt_tokens`）ので、この経路では常に空になる。「プロンプト全体のトークン数 − `prompt_eval_count`」を再利用量とみなす代わりの値も採らない。`prompt_eval_count` が Ollama の KV の再利用分を除いた数かは確かめておらず、Ollama が返さないときは LiteLLM が自前で数えた値で埋めるので、キャッシュが効いても見えなくなる。llama.cpp の `/metrics` は nightly が使う Ollama には無く、llama-server の構成（`docker-compose.llamacpp.yml`）も nightly では使っていなかった。モード切替が先頭を変えることは上の #264 のテストで確かめる。ヒット率を測るなら、キャッシュの量を返す経路（llama-server の `/metrics`、または実プロバイダの usage。#225）で別に起票する
+- **圧縮の要約リクエストにはキャッシュの書き込みを求めない**: 要約器（`BudgetedEventSummarizer`）が送るのは毎回内容が変わる一回限りのプロンプトで、後のリクエストと先頭を共有しない。書き込んでも再利用されず、書き込みの割増しだけが乗る。今の要約器は自分で `LlmRequest` を組むので、App がキャッシュを有効にしても `cache_config` は `None` のままで、キャッシュの印（`cache_control` など）は付かない（`agent/tests/test_context_cache_interaction.py` の `test_cache_config_survives_compaction` が固定）。印に依らずプロバイダが自動でキャッシュするもの（OpenAI の自動キャッシュ、Gemini の暗黙のキャッシュ。`docs/design/prompt_cache_evaluation.md` の 5 章）はこの方針の外で、DAK からは抑えていない。プロバイダ側で明示的に抑える必要が出たら、そのときに扱う
+- **モード切替の前後で、キャッシュが効くために変えたくない先頭と、変わってよい末尾**: プレフィックスキャッシュは先頭から一致する所までしか効かない。変えたくないのは先頭に来る **system 指示とツール定義**（OpenAI 形式の本文では messages[0] の system と `tools`）と、**履歴の古い部分**。変わってよいのは**末尾**（最新のユーザー発話、ツールの結果、差分で注入する情報）だけ。今の `switch_mode` はこの境界を守らない: Meta-Agent の出力で system 指示を丸ごと作り直し、ツール集合も選び直す（列挙してマスクする方式ではない）。`tests/integration/test_mode_cache_prefix.py` の台本（ファイルを読むモードへの切替）では、system 指示の共通の先頭は 0 文字で、ツールは `read_file` が加わった。テストはツール集合が変わることを固定しており、変わらなくなったら落ちる。Meta-Agent が前と同じ指示とツールを選べば先頭は変わらないが、指示は毎回モデルが生成するので一致は当てにできない。計画の書き換えも system 指示を変える（`docs/design/prompt_cache_evaluation.md` の 3 章）。先頭を安定させるか、モード切替を残すかの判断は `docs/design/mode_switching_value.md` の 5 章
+- **nightly ではキャッシュのヒット率を記録しない**（2026-10-07 の決定）: nightly-eval（その後やめた定期の workflow）は Ollama を LiteLLM の `ollama_chat` 経路で呼ぶ。litellm 1.102.0 はこの経路で usage の `prompt_tokens` に Ollama の `prompt_eval_count` を入れるだけで、キャッシュから読んだトークン数（`prompt_tokens_details.cached_tokens`）を埋めない（`litellm/llms/ollama/chat/transformation.py` の usage の組み立て）。ADK はその欄を `usage_metadata.cached_content_token_count` に写す（`google/adk/models/lite_llm.py` の `_extract_cached_prompt_tokens`）ので、この経路では常に空になる。「プロンプト全体のトークン数 − `prompt_eval_count`」を再利用量とみなす代わりの値も採らない。`prompt_eval_count` が Ollama の KV の再利用分を除いた数かは確かめておらず、Ollama が返さないときは LiteLLM が自前で数えた値で埋めるので、キャッシュが効いても見えなくなる。llama.cpp の `/metrics` は nightly が使う Ollama には無く、llama-server の構成（`docker-compose.llamacpp.yml`）も nightly では使っていなかった。モード切替が先頭を変えることは上の項目のテスト（`tests/integration/test_mode_cache_prefix.py`）で確かめる。ヒット率を測るなら、キャッシュの量を返す経路（llama-server の `/metrics`、または実プロバイダの usage）で別に扱う
 
-P3 の「モデル別ハーネスプロファイル」（PBI #110）について決めたこと:
+P3 の「モデル別ハーネスプロファイル」について決めたこと:
 
-- **プロファイルの解決**（#267）: `agent/profiles/<名前>.yaml` は `pattern`（LiteLLM のモデル名への glob）と `HarnessSettings` の値を持つ。`DAK_HARNESS_PROFILE` で名前を指定すればそれを使い（無い名前なら起動時に `ValueError`）、指定が無ければ `pattern` が最初に合ったものを使う。`default.yaml`（`pattern: "*"`、今の既定値と同じ）は最後に試す。値の優先は「環境変数 → プロファイル → `HarnessSettings` の既定値」。同梱の `qwen-small.yaml`（`*qwen*`）はツール出力を 8,000 文字に絞る。`tool_allowlist` / `max_tools` は `HarnessSettings` に解決するだけで、エージェントのツールをまだ絞らない（動的ツール削減 #81 とモード切替 #92 の判断と重なるため）。検証: `agent/tests/test_profiles.py`
-- **プロファイルの指示**（#750）: プロファイルに `instruction` を書くと、起動時の元の指示（`agent/dak_agent/agent.py` の `base_instruction`）をその文に替える。優先は「`ENABLE_ENFORCER_MODE` の指示 → 環境変数 `AGENT_INSTRUCTION` → プロファイルの `instruction` → 既定の 1 文」で、末尾の委譲の 1 文は残る。呼び出しごとの `dak:instruction` とモード切替の指示（#92）は今までどおりプロファイルの文も置き換える（モード切替を残すかは #92 の判断で、どちらに決まってもこの順は変わらない）。プロファイルは起動時のモデルで 1 回決まるので、`dak:model` では変わらない。同梱の `default` と `qwen-small` には入れていない（実 LLM での比べ方は `docs/eval/README.md` の `profile`）。検証: `agent/tests/test_profiles.py`
-- **Meta-Agent のモデルの分離と `<think>` の除去**（#268）: `DAK_SMALL_MODEL` を指定すると、モード切替の設定を作る Meta-Agent の呼び出し（`ModeManager.generate_mode_config`）だけがそのモデルを使う。未指定なら今までどおりメインのモデル。圧縮の要約（`BudgetedEventSummarizer`）は `agent.py` でメインのモデルに配線しているので変えない。Meta-Agent の応答は JSON を取り出す前に `<think>…</think>` を除く（推論の中の `{` が JSON の取り出しを壊すため）。検証: `agent/tests/test_meta_llm.py` と `agent/tests/test_mode_manager.py`
-- **text-action フォールバック（tool-calling を使わず、応答のコードブロック 1 個 = 1 コマンドとして読む方式。mini-SWE-agent 型）は今は採らない**（#269 の Spike、2026-10-09）。見たのは nightly-eval（#822 でやめた workflow。GitHub の CPU ランナー上の Ollama、`tests/integration/test_smoke_real_llm.py` の 4 件）のテストの失敗の行（`FAILED` と `AssertionError`）だけで、エージェント側のログやモデルの生の応答は見ていない。text-action と tool-calling を同じテストで比べてもいない:
+- **プロファイルの解決**: `agent/profiles/<名前>.yaml` は `pattern`（LiteLLM のモデル名への glob）と `HarnessSettings` の値を持つ。`DAK_HARNESS_PROFILE` で名前を指定すればそれを使い（無い名前なら起動時に `ValueError`）、指定が無ければ `pattern` が最初に合ったものを使う。`default.yaml`（`pattern: "*"`、今の既定値と同じ）は最後に試す。値の優先は「環境変数 → プロファイル → `HarnessSettings` の既定値」。同梱の `qwen-small.yaml`（`*qwen*`）はツール出力を 8,000 文字に絞る。`tool_allowlist` / `max_tools` は `HarnessSettings` に解決するだけで、エージェントのツールをまだ絞らない（動的ツール削減とモード切替の判断と重なるため）。検証: `agent/tests/test_profiles.py`
+- **プロファイルの指示**: プロファイルに `instruction` を書くと、起動時の元の指示（`agent/dak_agent/agent.py` の `base_instruction`）をその文に替える。優先は「`ENABLE_ENFORCER_MODE` の指示 → 環境変数 `AGENT_INSTRUCTION` → プロファイルの `instruction` → 既定の 1 文」で、末尾の委譲の 1 文は残る。呼び出しごとの `dak:instruction` とモード切替の指示は今までどおりプロファイルの文も置き換える（モード切替は廃止せず簡素化すると決めた。`docs/design/mode_switching_value.md` の 5 章。この順は変わらない）。プロファイルは起動時のモデルで 1 回決まるので、`dak:model` では変わらない。同梱の `default` と `qwen-small` には入れていない（実 LLM での比べ方は `docs/eval/README.md` の `profile`）。検証: `agent/tests/test_profiles.py`
+- **Meta-Agent のモデルの分離と `<think>` の除去**: `DAK_SMALL_MODEL` を指定すると、モード切替の設定を作る Meta-Agent の呼び出し（`ModeManager.generate_mode_config`）だけがそのモデルを使う。未指定なら今までどおりメインのモデル。圧縮の要約（`BudgetedEventSummarizer`）は `agent.py` でメインのモデルに配線しているので変えない。Meta-Agent の応答は JSON を取り出す前に `<think>…</think>` を除く（推論の中の `{` が JSON の取り出しを壊すため）。検証: `agent/tests/test_meta_llm.py` と `agent/tests/test_mode_manager.py`
+- **text-action フォールバック（tool-calling を使わず、応答のコードブロック 1 個 = 1 コマンドとして読む方式。mini-SWE-agent 型）は今は採らない**（2026-10-09 の Spike）。見たのは nightly-eval（その後やめた定期の workflow。GitHub の CPU ランナー上の Ollama、`tests/integration/test_smoke_real_llm.py` の 4 件）のテストの失敗の行（`FAILED` と `AssertionError`）だけで、エージェント側のログやモデルの生の応答は見ていない。text-action と tool-calling を同じテストで比べてもいない:
   - 2026-10-09 に `workflow_dispatch` で 2 モデルを流した。`llama3.1:8b` は 3/4（落ちたのは `test_skill_discovery_and_use`: `list_skills` ではなく `dak_explorer` を呼び、`list_skills` の結果を見たかのように答えた）。`qwen2.5:7b` は 3/4（落ちたのは `test_ap2_payment_flow_with_real_llm` の `httpx.ReadTimeout`。応答が時間内に返らなかったことしか分からず、その間にツール呼び出しで何が起きたかは記録に無い）
   - 2026-09-26〜10-09 の `llama3.1:8b` の 16 回（上の 1 回を含む）で落ちた 10 件の内訳は、別のツールを呼んだ（`dak_explorer` に回す 5 件、`read_file` の代わりに `read_tool_output` 1 件）6 件、求めたツールを呼ばなかった（支払いが要ると分かってもウォレットを呼ばない）1 件、`httpx.ReadTimeout` 3 件。**失敗の行に書式の失敗（引数がスキーマに合わない・存在しないツール名・壊れた JSON）として出たものは 0 件**。ただしテストは呼ばれたツールの名前しか確かめないので、途中で起きて回復した書式の誤りは数えられていない
   - text-action が狙うのは、構造化した tool call をモデルが正しく出せないことへの対処で、観測した失敗（別のツールを選ぶ・呼ばない）はその種類ではない。text-action で選び方が良くなるかは試していないので、ここでは「この失敗を直す根拠が無い」までしか言わない。`llama3.2:3b` は 2026-07-06〜08-27 の 53 回すべて pass_rate 0.0 だったが、`history.jsonl` には失敗の理由が無く、書式の失敗だったかは確かめていない（nightly はこれを外して `llama3.1:8b` に替えた。ワークフローのコメントは「構造化した tool call を確実に出さない」と書くが、記録からは確かめられない）
   - 採ると、MCP / A2A / ADK のツール定義（スキーマ・承認・ハーネスのガード）に対応するテキストの経路をもう一つ持つことになり、モデルの種類で経路が分かれる。今の記録ではその手間に見合う失敗が見えていない
   - 見直す条件: 対象にしたいモデルの nightly で、書式の失敗（スキーマ違反・存在しないツール名・壊れた JSON）が失敗の多数を占めたとき。分類にはテストの失敗の行では足りないので、そのときはエージェントのログ（LiteLLM の解析の失敗、ADK の関数呼び出しの誤り）も残す。実装はプロファイルの `text_actions` を入口にして Issue を起こす（今の `text_actions: false` はどこからも読まれない）
-  - ついでに見えたこと: 2026-10-07 以降の `llama3.1:8b` の pass_rate の低下（1.0 → 0.25〜0.75）の失敗の行には、調査サブエージェント `dak_explorer` を呼んだものが多い（10-07〜10-09 の 5 回で落ちた 9 件のうち 5 件）。小型モデルにツールを絞る `tool_allowlist` / `max_tools` の適用（#81 / #92）の判断材料になる
+  - ついでに見えたこと: 2026-10-07 以降の `llama3.1:8b` の pass_rate の低下（1.0 → 0.25〜0.75）の失敗の行には、調査サブエージェント `dak_explorer` を呼んだものが多い（10-07〜10-09 の 5 回で落ちた 9 件のうち 5 件）。小型モデルにツールを絞る `tool_allowlist` / `max_tools` の適用の判断材料になる
 
 ## 5. 2 度目の発端: 圧縮の要約リクエスト自身が窓を超えた
 

@@ -1,6 +1,6 @@
 # Opt-in: run every run_command inside anthropics/sandbox-runtime (srt), so a
 # command can write only to /projects and /tmp and reach no network
-# (MCP_COMMAND_SANDBOX=srt, docs/design/command-sandbox.md, PBI #292).
+# (MCP_COMMAND_SANDBOX=srt, docs/design/command-sandbox.md).
 #
 #   DAK_UID=$(id -u) DAK_GID=$(id -g) \
 #     docker compose -f docker-compose.yml -f docker-compose.command-sandbox.yml up -d --build

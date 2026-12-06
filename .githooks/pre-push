@@ -1,5 +1,5 @@
 #!/bin/sh
-# Scan the commits being pushed for secrets before they become public (#291),
+# Scan the commits being pushed for secrets before they become public,
 # and run the public-sync check on HEAD (scripts/security/check.sh).
 # This repository is public: a push publishes. pre-commit only sees staged
 # changes, so commits made with `git commit --no-verify` are caught here.

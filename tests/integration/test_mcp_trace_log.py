@@ -1,4 +1,4 @@
-"""The agent's tool_call log line and the mcp-server's carry the same trace ID (#630).
+"""The agent's tool_call log line and the mcp-server's carry the same trace ID.
 
 The mcp SDK puts the current trace context in `_meta.traceparent` of every request, so
 `docker compose logs agent mcp-server | grep <trace_id>` follows one tool call across both."""

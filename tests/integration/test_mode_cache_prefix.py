@@ -1,8 +1,8 @@
-"""What a mode switch does to the request prefix, seen in what the model receives
-(PBI #105). A prompt cache only reuses the leading part of a request that is
+"""What a mode switch does to the request prefix, seen in what the model receives.
+A prompt cache only reuses the leading part of a request that is
 identical to the previous one; a switch regenerates the system instruction and
 selects a new tool set, so the prefix changes. This pins the current behaviour
-as the material for #92 (whether to keep mode switching); the tests do not make
+as the material for deciding whether to keep mode switching; the tests do not make
 the prefix stable."""
 import json
 import os
@@ -43,7 +43,7 @@ def test_mode_switch_changes_system_instruction_and_tool_set(agent, fake_llm):
 
     system_before, system_after = _system_instruction(before), _system_instruction(after)
     shared = len(os.path.commonprefix([system_before, system_after]))
-    # An observation, not an assertion (#92 reads it): how much of the system
+    # An observation, not an assertion (the mode-switching decision reads it): how much of the system
     # instruction a prefix cache could still reuse after the switch.
     print(f"system instruction: before {len(system_before)} chars, after {len(system_after)} chars, "
           f"common prefix {shared} chars")
@@ -55,5 +55,5 @@ def test_mode_switch_changes_system_instruction_and_tool_set(agent, fake_llm):
     assert "switch_mode" in tools_after
     # Today a switch changes the tool set, so the cached prefix (system +
     # tool definitions) breaks. If this starts failing, the prefix became
-    # stable and #92's material changed.
+    # stable and that decision's material changed.
     assert set(tools_before) != set(tools_after)

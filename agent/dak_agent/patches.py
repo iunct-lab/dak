@@ -15,8 +15,9 @@ if not negotiation_logger.handlers:
 
 
 def apply_patches() -> None:
-    """Monkey-patch mcp.ClientSession so Pydantic can generate schemas for it,
-    and so every MCP connection logs what it negotiated (`log_mcp_negotiation`)."""
+    """Monkey-patch mcp.ClientSession so Pydantic can generate schemas for it, so every
+    MCP connection logs what it negotiated (`log_mcp_negotiation`), and so a server that
+    advertises the file transfer extension gets attached files inline (`mcp_files`)."""
     try:
         from mcp.client.session import ClientSession
         from pydantic import GetCoreSchemaHandler
@@ -28,6 +29,8 @@ def apply_patches() -> None:
         ClientSession.__get_pydantic_core_schema__ = classmethod(_get_pydantic_core_schema)
         logger.info("Monkey-patched ClientSession for Pydantic compatibility.")
 
+        from . import mcp_files
+
         # Both `initialize` and `server/discover` end in `adopt` once the
         # server has answered. Wrapped once, however often this runs.
         original_adopt = ClientSession.adopt
@@ -35,6 +38,12 @@ def apply_patches() -> None:
 
             @functools.wraps(original_adopt)
             def _adopt_and_log(self, result):
+                # The file transfer extension (mcp_files.py): declared to a server that
+                # advertises it, before adopt builds what the next requests declare.
+                try:
+                    mcp_files.declare(self, result)
+                except Exception as e:  # undeclared = the extension is not used; the connection goes on
+                    logger.warning(f"Could not declare the MCP files extension: {type(e).__name__}")
                 original_adopt(self, result)
                 try:
                     log_mcp_negotiation(self)
@@ -43,6 +52,29 @@ def apply_patches() -> None:
 
             _adopt_and_log._dak_logs_negotiation = True
             ClientSession.adopt = _adopt_and_log
+
+            original_list_tools = ClientSession.list_tools
+
+            @functools.wraps(original_list_tools)
+            async def _list_tools_and_mark(self, *args, **kwargs):
+                result = await original_list_tools(self, *args, **kwargs)
+                mcp_files.mark_tools(self, result.tools)
+                return result
+
+            ClientSession.list_tools = _list_tools_and_mark
+
+            original_call_tool = ClientSession.call_tool
+
+            @functools.wraps(original_call_tool)
+            async def _call_tool_with_files(self, name, arguments=None, *args, **kwargs):
+                # The one place a file's bytes join a request: the arguments of the call the
+                # model made, to a server that advertises the extension.
+                files = mcp_files.take_pending(name, mcp_files.advertised(self), arguments)
+                if files:
+                    arguments = {**(arguments or {}), **files}
+                return await original_call_tool(self, name, arguments, *args, **kwargs)
+
+            ClientSession.call_tool = _call_tool_with_files
     except ImportError:
         logger.warning("Could not monkey-patch ClientSession (mcp not installed?)")
     except Exception as e:

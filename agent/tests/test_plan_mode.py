@@ -94,3 +94,10 @@ def test_plugin_returns_denied_observation_in_plan_mode():
     denied = responses(events, "write_file")[0]
     assert denied["observation"] == "denied_by_policy"
     assert "Plan mode" in denied["reason"]
+
+
+@pytest.mark.parametrize("path", ["a.txt", "plans/x.md"])
+def test_save_uploaded_file_denied_in_plan_mode(path):
+    # An uploaded file is not a plan: Plan mode denies the write wherever it goes.
+    assert judge(active(), "save_uploaded_file", {"path": path, "file": {"id": "file-1"}}) == "deny"
+    assert judge({}, "save_uploaded_file", {"path": path, "file": {"id": "file-1"}}) == "ask"

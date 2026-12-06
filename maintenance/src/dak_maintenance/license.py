@@ -1,4 +1,4 @@
-"""依存のライセンスを方針（`maintenance/license-policy.toml`）と照らして判定する（PBI #344）。
+"""依存のライセンスを方針（`maintenance/license-policy.toml`）と照らして判定する。
 
 入力は `pip-licenses --from=all --format=json` の一覧。欄は `License-Expression`（PEP 639）→
 `License-Metadata` → `License-Classifier` の順に、SPDX の式にそろえられた最初のものを採る。
