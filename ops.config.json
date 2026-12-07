@@ -68,7 +68,8 @@
   },
   "publicSync": {
     "target": "iunct-lab/dak",
-    "exclude": [".claude/settings.json", ".github/CODEOWNERS"],
+    "exclude": [".claude/settings.json", ".github/CODEOWNERS", "docs/maintenance/public-repo.md", "docs/maintenance/issue-workflow.md"],
+    "allowRefs": ["docs/maintenance/public-repo.md", "docs/maintenance/issue-workflow.md"],
     "rewrite": []
   }
 }

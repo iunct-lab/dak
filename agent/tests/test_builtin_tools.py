@@ -142,7 +142,7 @@ class TestBuiltinTools(unittest.TestCase):
         self.assertIn("Need environment info", result)
 
     def test_ask_question_with_other_calls_returns_error_and_keeps_invocation(self):
-        """A question and a confirmation would both wait, and answering one drops the other (#427)."""
+        """A question and a confirmation would both wait, and answering one drops the other."""
         tool_context = _tool_context_called_with("ask_question", "planner")
         tool_context._invocation_context.end_invocation = False
         result = ask_question(["What OS?"], "Need environment info", tool_context)
@@ -191,7 +191,7 @@ class TestBuiltinTools(unittest.TestCase):
         self.assertEqual(read_plan(tool_context), "1. [done] read repo")
 
     def test_read_original_request_returns_state(self):
-        """PBI #103: the whole first request, which `# Original Request` may cut."""
+        """The whole first request, which `# Original Request` may cut."""
         tool_context = MagicMock()
         tool_context.state = {}
         self.assertEqual(read_original_request(tool_context), "No original request recorded yet.")
@@ -201,7 +201,7 @@ class TestBuiltinTools(unittest.TestCase):
         self.assertEqual(read_original_request(tool_context), request)
 
     def test_write_handoff_persists_state(self):
-        """PBI #114: the handoff is kept in state, so a reset can resume from it."""
+        """The handoff is kept in state, so a reset can resume from it."""
         tool_context = MagicMock()
         tool_context.state = {}
 
@@ -407,7 +407,7 @@ class ScriptedLlm(BaseLlm):
 
 
 def test_question_and_confirmation_in_one_response_leave_only_the_confirmation():
-    """#427: only the confirmation waits; answering it brings the model both its result and ask_question's error."""
+    """Only the confirmation waits; answering it brings the model both its result and ask_question's error."""
     def delete_file(path: str) -> dict:
         return {"deleted": path}
 

@@ -166,7 +166,7 @@ def always_approvals(state: Mapping[str, Any]) -> set:
 
 
 # Tools whose `always` answer is not remembered: every call is confirmed. pay_x402's
-# subject is "", so remembering it would approve every later payment (#416).
+# subject is "", so remembering it would approve every later payment.
 # save_uploaded_file's subject is its path: remembering it would send any later
 # attached file to that path unasked.
 _NO_ALWAYS_TOOLS = {"pay_x402", "save_uploaded_file"}
@@ -199,17 +199,17 @@ _READ_ONLY_GIT = ("status", "log", "diff", "show")
 DEFAULT_RULES: List[Rule] = [
     # Tools inside the agent process: unchanged behaviour (no confirmation).
     Rule("local", "*", "*", "allow"),
-    # A URL the agent fetches goes outside: the user confirms it (#728).
+    # A URL the agent fetches goes outside: the user confirms it.
     Rule("local", "fetch_url", "*", "ask"),
-    # A payment is always confirmed (#416); `always` is not remembered for it.
+    # A payment is always confirmed; `always` is not remembered for it.
     Rule("local", "pay_x402", "*", "ask"),
-    # Tools the caller chose with `dak:tools` run without confirmation (#136).
+    # Tools the caller chose with `dak:tools` run without confirmation.
     Rule("caller", "*", "*", "allow"),
     # The default MCP server: ask, except reads and read-only git.
     Rule("default", "*", "*", "ask"),
     *(Rule("default", t, "*", "allow") for t in ("read_file", "list_files", "search_files", "grep", "deep_think")),
     *(Rule("default", t, p, "ask") for t in ("read_file", "grep") for p in ("*.env", "*.env.*")),
-    # Reads outside the workspace (#109): an absolute path or one through `..`.
+    # Reads outside the workspace: an absolute path or one through `..`.
     *(Rule("default", t, p, "ask")
       for t in ("read_file", "list_files", "search_files", "grep") for p in ("/*", "..", "../*", "*/..", "*/../*")),
     *(Rule("default", "run_command", p, "allow") for g in _READ_ONLY_GIT for p in (f"git {g}", f"git {g} *")),
@@ -319,7 +319,7 @@ class PermissionPlugin(BasePlugin):
             return {"error": "This tool call requires confirmation, please approve or reject."}
         if not confirmation.confirmed:
             # Same text as ADK's tools; the rejection reason is restored from
-            # the answer's payload by the agent's after_tool_callback (#174).
+            # the answer's payload by the agent's after_tool_callback.
             return {"error": "This tool call is rejected."}
         payload = confirmation.payload
         if isinstance(payload, Mapping) and payload.get("mode") == "always":

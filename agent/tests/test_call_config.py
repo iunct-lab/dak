@@ -469,7 +469,7 @@ async def test_run_inspection_http_reports_connection_failure(monkeypatch):
 
     errors = await call_config.run_inspection({"http": {"url": INSPECT_URL}}, {"date": "2026-09-22"})
 
-    # The check could not run: no regenerated reply would fix that (#245).
+    # The check could not run: no regenerated reply would fix that.
     assert len(errors) == 1 and "inspection endpoint error" in errors[0]["message"] and errors[0]["unavailable"]
 
 

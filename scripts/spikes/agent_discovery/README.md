@@ -1,4 +1,4 @@
-# Spike: DNS-AID と署名付き Agent Card（PBI #318 / Task #320）
+# Spike: DNS-AID と署名付き Agent Card
 
 書き捨ての試作。本番のコンポーネントは変えない。比べた結果と判断は
 [`docs/architecture/agent_discovery.md`](../../../docs/architecture/agent_discovery.md) にある。

@@ -24,7 +24,7 @@
 
 ## 月額の見積もり
 
-回数（定期の workflow のスケジュールで数えた目安。定期の workflow は #822 でやめたので、手元で回すときは回す回数で読み替える）:
+回数（定期の workflow のスケジュールで数えた目安。定期の workflow は 2026-10-17 にやめたので、手元で回すときは回す回数で読み替える）:
 
 | ワークフロー | 回数 / 月 | 1 回あたりの LLM 呼び出し | 呼び出し / 月 | 1 呼び出しの入力の目安 | 入力 / 月 |
 |---|---|---|---|---|---|
@@ -80,7 +80,7 @@ Gemini の無料枠に収まれば $0 だが、回数制限が未確認なので
 
 ## 結果
 
-決定（PBI #620）: Anthropic 直接 API の Haiku 5.5
+決定: Anthropic 直接 API の Haiku 5.5
 （`MAINT_LLM_MODEL=anthropic/claude-haiku-5-5`）へ移す。
 [運用手順](../getting-started/anthropic.md)。
 

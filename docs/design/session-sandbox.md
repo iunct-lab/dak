@@ -1,14 +1,14 @@
 # セッションごとの使い捨て隔離（SandboxManager）
 
-PBI #20 / Task #282。この文書は、mcp-server のツール（ファイル操作と `run_command`）を**利用者のセッションごとに隔離した環境で実行する**方式を決める。
-Docker ソケットを mcp-server に見せる案と、Docker を使わない in-process の案を比べ、既定値と後続の Task（#283 / #284 / #285）が守る制約を書く。
-Docker ソケットを `docker-compose.yml` でマウントするかどうかは利用者が決める（`permission-boundary.md` の「#20 への制約」）。この文書では決めず、#20 の `## 判断待ち` で聞く。
+この文書は、mcp-server のツール（ファイル操作と `run_command`）を**利用者のセッションごとに隔離した環境で実行する**方式を決める。
+Docker ソケットを mcp-server に見せる案と、Docker を使わない in-process の案を比べ、既定値と後続の Task（`SandboxManager`、mcp-server への配線、検証）が守る制約を書く。
+Docker ソケットを `docker-compose.yml` でマウントするかどうかは利用者が決める（`permission-boundary.md` の「セッションごとの隔離への制約」）。この文書では決めず、利用者に聞く。
 
 調べた版: mcp（mcp-server の依存）1.30.0。パスは `mcp-server/.venv/lib/python3.10/site-packages/` からの相対（以下 `<mcp>` = `mcp`）。
 
-## 前提（#16 の決定から）
+## 前提（権限境界の決定から）
 
-- 許可・確認・拒否（allow / ask / deny）の判断は agent 側の `before_tool_callback` に一元化されている（`permission-boundary.md` の「決定」1）。SandboxManager は**どの呼び出しを許すかを判断しない**。許された呼び出しを**どの隔離環境で実行するか**だけを受け持つ（同「#20 への制約」）
+- 許可・確認・拒否（allow / ask / deny）の判断は agent 側の `before_tool_callback` に一元化されている（`permission-boundary.md` の「決定」1）。SandboxManager は**どの呼び出しを許すかを判断しない**。許された呼び出しを**どの隔離環境で実行するか**だけを受け持つ（同「セッションごとの隔離への制約」）
 - ネットワークの遮断、CPU / メモリ / PID の上限は、実行する側（mcp-server の実行環境）でしか強制できない（同「決定」3）
 
 ## 現状（2026-09-30 時点）
@@ -17,7 +17,7 @@ Docker ソケットを `docker-compose.yml` でマウントするかどうかは
 - `run_command` は mcp-server のコンテナの中で `subprocess.run(command, shell=True, timeout=60)` する。ネットワーク・CPU・メモリ・PID の制限は無い
 - Docker ソケット（`/var/run/docker.sock`）は mcp-server に見せていない（`docker-compose.yml` にも `docker-compose.test.yml` にも無い）。mcp-server のイメージに `docker` CLI も無い（`mcp-server/Dockerfile`）
 - 既存の統合テストは共有の `/projects` を前提にしている（`tests/integration/test_mcp_server.py` の `test_read_file_round_trip` はリポジトリの `README.md` を読む）
-- セッションの識別: agent は MCP の呼び出しに `X-DAK-Session-Key: <user_id>:<session_id>`（各部分は percent-encode）を付ける（#19、`agent/dak_agent/mcp_headers.py`）。付けるのは既定の mcp-server（`MCP_SERVER_URL`。`explorer` も同じ URL）と、`agent_config.d/mcp_servers/` のファイル（か `agent_config.yaml` の `mcp_servers`）で `send_session_key: true` を書いたサーバだけ（同梱の mcp-server は `agent/agent_config.d/mcp_servers/local-mcp.yaml` に書いてある）。指定の無いサーバと、呼び出し元が `dak:tools` で指定したサーバには付けない（#696。値に利用者 ID とセッション ID が入るため）。付けるかは `agent/dak_agent/adaptive_agent.py` の `_cached_mcp_toolset` が決め、`agent/dak_agent/skill_tools.py` の `make_mcp_toolset(session_key=…)` に渡す。streamable HTTP では `tools/call` の POST ごとに Starlette の `Request` が `RequestContext.request` に入り（`<mcp>/server/streamable_http.py` の `ServerMessageMetadata(request_context=request)` → `<mcp>/server/lowlevel/server.py` の `RequestContext(..., request=request_data)`）、ツール関数は `ctx: Context | None = None` の引数で受け取れる（`<mcp>/server/fastmcp/utilities/context_injection.py` は `Optional[Context]` も注入先として認める）。実際に取れるかは #284 の手順 1 で実機で確かめる
+- セッションの識別: agent は MCP の呼び出しに `X-DAK-Session-Key: <user_id>:<session_id>`（各部分は percent-encode）を付ける（`agent/dak_agent/mcp_headers.py`）。付けるのは既定の mcp-server（`MCP_SERVER_URL`。`explorer` も同じ URL）と、`agent_config.d/mcp_servers/` のファイル（か `agent_config.yaml` の `mcp_servers`）で `send_session_key: true` を書いたサーバだけ（同梱の mcp-server は `agent/agent_config.d/mcp_servers/local-mcp.yaml` に書いてある）。指定の無いサーバと、呼び出し元が `dak:tools` で指定したサーバには付けない（値に利用者 ID とセッション ID が入るため）。付けるかは `agent/dak_agent/adaptive_agent.py` の `_cached_mcp_toolset` が決め、`agent/dak_agent/skill_tools.py` の `make_mcp_toolset(session_key=…)` に渡す。streamable HTTP では `tools/call` の POST ごとに Starlette の `Request` が `RequestContext.request` に入り（`<mcp>/server/streamable_http.py` の `ServerMessageMetadata(request_context=request)` → `<mcp>/server/lowlevel/server.py` の `RequestContext(..., request=request_data)`）、ツール関数は `ctx: Context | None = None` の引数で受け取れる（`<mcp>/server/fastmcp/utilities/context_injection.py` は `Optional[Context]` も注入先として認める）。実際に取れることは下の「確かめたこと」の 2026-09-30 の項で確かめた
 - このヘッダは認証ではない。mcp-server に直接つなぐ相手は任意の値を送れる（`permission-boundary.md` の「決定」4 と同じ想定: `8001` に直接届くのは開発者自身）
 
 ## 選択肢
@@ -64,37 +64,37 @@ Docker を使わず、mcp-server のプロセスの中でセッションごと�
 
 ## 決定（後続の Task が守ること）
 
-1. **SandboxManager（`mcp-server/sandbox.py`、#283）**
-   - 設定: `SANDBOX_MODE`（既定 `off`）、`SANDBOX_IMAGE`（既定 `python:3.12-slim`）、`SANDBOX_TTL_SECONDS`（既定 `900`）、`SANDBOX_CPUS`（既定 `1`）、`SANDBOX_MEMORY`（既定 `512m`）、`SANDBOX_PIDS_LIMIT`（既定 `128`）、`SANDBOX_RUNTIME`（既定は空 = Docker の既定のランタイム。下の「ランタイム」、#565）
+1. **SandboxManager（`mcp-server/sandbox.py`）**
+   - 設定: `SANDBOX_MODE`（既定 `off`）、`SANDBOX_IMAGE`（既定 `python:3.12-slim`）、`SANDBOX_TTL_SECONDS`（既定 `900`）、`SANDBOX_CPUS`（既定 `1`）、`SANDBOX_MEMORY`（既定 `512m`）、`SANDBOX_PIDS_LIMIT`（既定 `128`）、`SANDBOX_RUNTIME`（既定は空 = Docker の既定のランタイム。下の「ランタイム」）
    - `ensure_session(session_key)` で遅延生成し、同じキーは使い回す。`destroy_session(session_key)` で破棄（`docker rm -f` / `shutil.rmtree`）。`reap_expired(now)` で最後の利用から TTL を過ぎたものを破棄する。サーバの停止時に残りを全部破棄する `destroy_all()` も持つ（止めたサーバのコンテナを残さない）
    - 強制終了（OOM・SIGKILL）で `destroy_all()` が走らなかったコンテナは、メモリの表に無いので TTL でも消えず、同じキーの次の `docker run --name` が「名前が使われている」で失敗する。`docker` モードのコンテナには `--label dak.sandbox=1` を付け、起動時に `sweep()`（`docker ps -aq --filter label=dak.sandbox=1` の全部を `docker rm -f`）で消す。同じ Docker デーモンを `docker` モードの mcp-server 2 つで共有すると、後から起動した方が先の方のコンテナを消す。共有しないこととする
-   - `subprocess.run` は差し替えられるようにし、単体テストは組み立てたコマンドと状態の遷移だけを見る（実際のコンテナは #446）
+   - `subprocess.run` は差し替えられるようにし、単体テストは組み立てたコマンドと状態の遷移だけを見る（実際のコンテナは実機の検証で確かめる）
    - 許可・拒否の判断は持たない
-2. **配線（`mcp-server/main.py`、#284）**
+2. **配線（`mcp-server/main.py`）**
    - ツール関数に `ctx: Context | None = None` を足し、`X-DAK-Session-Key` を読む（無ければ `default`。ヘッダを送らない相手どうしは同じ隔離を共有する）
    - `workdir is None`（`off`）なら今のコードの経路をそのまま通す
    - `inproc`: ファイル系ツールは上の「in-process 案」の閉じ込めで解決し、`run_command` は `cwd=workdir`
-   - `docker`: `run_command` は `exec_in_session`（`docker exec -w /workspace <name> sh -c <command>`）。ファイル系ツールもコンテナの中で動かす（#508）: 読む `cat`、書く `sh -c 'mkdir -p … && cat > "$1"'`（内容は標準入力、`docker exec -i`）、一覧 `ls -A1`、`search_files` / `grep` は `tar -cf -` を 1 回だけ実行して mcp-server の側で読む。`SANDBOX_IMAGE` は変えられるので、コンテナの中の Python には頼らない。パスは `/workspace` からの相対で渡し、絶対パスや `..` で外に出るものは inproc と同じく拒む（コンテナの中のシンボリックリンクがその外を指しても、届くのはそのコンテナの中だけ）。mcp-server の側のファイルには触らない
-   - 例外（どのモードでもサーバの `/projects` を使う）: セッションをまたいで使うもの。`get_project_instructions`（#115）は読むだけ。`save_memory` / `load_memory`（#116）は `.dak/memory/{user,project}.md` に決まった 2 つのファイルへ追記し、読む。記憶はセッションだけでなく利用者も分けない（単一利用者の運用の前提。`docs/architecture/harness_engineering.md` の「セッションをまたぐ記憶」）。隔離の中で読んだ内容が記憶を通って後のセッションの指示（`# Remembered Context`）に入る経路になるので、`save_memory` は agent の既定の権限（`agent/dak_agent/permission.py` の `default` の `ask`）で利用者の承認を通す。ただし承認に「常に許可」（always）と答えると、`save_memory` は `subject` が空なので、そのセッションの以降の `save_memory` は内容を問わず承認なしで通る
+   - `docker`: `run_command` は `exec_in_session`（`docker exec -w /workspace <name> sh -c <command>`）。ファイル系ツールもコンテナの中で動かす: 読む `cat`、書く `sh -c 'mkdir -p … && cat > "$1"'`（内容は標準入力、`docker exec -i`）、一覧 `ls -A1`、`search_files` / `grep` は `tar -cf -` を 1 回だけ実行して mcp-server の側で読む。`SANDBOX_IMAGE` は変えられるので、コンテナの中の Python には頼らない。パスは `/workspace` からの相対で渡し、絶対パスや `..` で外に出るものは inproc と同じく拒む（コンテナの中のシンボリックリンクがその外を指しても、届くのはそのコンテナの中だけ）。mcp-server の側のファイルには触らない
+   - 例外（どのモードでもサーバの `/projects` を使う）: セッションをまたいで使うもの。`get_project_instructions` は読むだけ。`save_memory` / `load_memory` は `.dak/memory/{user,project}.md` に決まった 2 つのファイルへ追記し、読む。記憶はセッションだけでなく利用者も分けない（単一利用者の運用の前提。`docs/architecture/harness_engineering.md` の「セッションをまたぐ記憶」）。隔離の中で読んだ内容が記憶を通って後のセッションの指示（`# Remembered Context`）に入る経路になるので、`save_memory` は agent の既定の権限（`agent/dak_agent/permission.py` の `default` の `ask`）で利用者の承認を通す。ただし承認に「常に許可」（always）と答えると、`save_memory` は `subject` が空なので、そのセッションの以降の `save_memory` は内容を問わず承認なしで通る
    - TTL の破棄: `lifespan` の起動時に `sweep()` し、`min(SANDBOX_TTL_SECONDS, 60)` 秒ごとに `reap_expired()` を呼ぶループを回し、停止時に `destroy_all()` する。呼び出しが来ないときも TTL 後に破棄される
    - 「最後の利用」は呼び出しの始まり（`ensure_session`）の時刻。それでも実行中の呼び出しのセッションは消えない: ツールの本体は `async def` の中で同期の `subprocess.run` / ファイル I/O をするので、その間 event loop は塞がり、`lifespan` の reaper は呼び出しの合間にしか走らない。ツールをスレッドや非同期の実行に変えるなら、実行中の呼び出しの数を持って reaper に飛ばさせる
-   - `docker-compose.yml` は、利用者がソケットのマウントを承認するまで変えない（#284 の「着手前に確認」）。`mcp-server/Dockerfile` には `sandbox.py` のコピーと `docker` CLI を足す（CLI だけではホストに届かない。届くのはソケットをマウントしたときだけ）
-3. **ソケットを承認されたら**（#20 の A を採った）
+   - `docker-compose.yml` は、利用者がソケットのマウントを承認するまで変えない。`mcp-server/Dockerfile` には `sandbox.py` のコピーと `docker` CLI を足す（CLI だけではホストに届かない。届くのはソケットをマウントしたときだけ）
+3. **ソケットを承認されたら**（A を採った。下の「判断」）
    - ソケットのマウントは基本の `docker-compose.yml` に入れず、opt-in の上書きファイル（`docker-compose.sandbox.yml`。`SANDBOX_MODE=docker` とソケットを一緒に設定する）に置く。基本の構成でソケットが見えることは無い
-   - mcp-server は、ソケット（`/var/run/docker.sock`）が見えるのに `SANDBOX_MODE` が `docker` でなければ起動を拒む（上の「リスク」: 隔離の外の `run_command` がホストの root 相当になる組み合わせを作らない）。拒むのはコンテナの中（`/.dockerenv` がある）だけ: mcp-server をホストで直接動かす開発者の機械には普通ソケットがあり、そこは開発者自身の権限で動くので、ソケットが増やす権限は無い（`sandbox.check_socket_exposure`、#507）
+   - mcp-server は、ソケット（`/var/run/docker.sock`）が見えるのに `SANDBOX_MODE` が `docker` でなければ起動を拒む（上の「リスク」: 隔離の外の `run_command` がホストの root 相当になる組み合わせを作らない）。拒むのはコンテナの中（`/.dockerenv` がある）だけ: mcp-server をホストで直接動かす開発者の機械には普通ソケットがあり、そこは開発者自身の権限で動くので、ソケットが増やす権限は無い（`sandbox.check_socket_exposure`）
    - rootless の Docker はソケットの場所が違うので、マウント元は `DAK_DOCKER_SOCKET`（既定 `/var/run/docker.sock`）で変えられる。コンテナの中のパスは `/var/run/docker.sock` に固定する
-   - `docker` モードのファイル系ツールを `docker exec` で動かす Task を切る（#508。上の 2）
-   - `docker` モードの実機検証（#446。#285 の手順 3〜5 を分けたもの）（2 セッションの不可視、ネットワーク遮断、`docker inspect` の `NanoCpus` / `Memory` / `PidsLimit`、TTL 後の `docker ps`）を行う
-4. **検証（#285 / #446）**: `inproc` の不可視と破棄は（#285） `cd mcp-server && uv run pytest -q` で確かめる（Docker 不要）。`docker` モードは Docker のデーモンに届く実機でだけ確かめられ、明示の環境変数（`DAK_SANDBOX_DOCKER_TESTS=1`）が無ければ `pytest.mark.skipif` で飛ばす（承認のあとにコードを直さずに回せるように。理由の文に「未承認なら回さない」と書く）。`tests/integration/` が通っても `docker` モードを確かめたことにはならない（`permission-boundary.md` の「#20 への制約」）
+   - `docker` モードのファイル系ツールを `docker exec` で動かす Task を切る（上の 2）
+   - `docker` モードの実機検証（2 セッションの不可視、ネットワーク遮断、`docker inspect` の `NanoCpus` / `Memory` / `PidsLimit`、TTL 後の `docker ps`）を行う
+4. **検証**: `inproc` の不可視と破棄は `cd mcp-server && uv run pytest -q` で確かめる（Docker 不要）。`docker` モードは Docker のデーモンに届く実機でだけ確かめられ、明示の環境変数（`DAK_SANDBOX_DOCKER_TESTS=1`）が無ければ `pytest.mark.skipif` で飛ばす（承認のあとにコードを直さずに回せるように。理由の文に「未承認なら回さない」と書く）。`tests/integration/` が通っても `docker` モードを確かめたことにはならない（`permission-boundary.md` の「セッションごとの隔離への制約」）
 
-## ランタイム（`SANDBOX_RUNTIME`、#565）
+## ランタイム（`SANDBOX_RUNTIME`）
 
-`docker` モードのコンテナを、ホストとカーネルを共有する runc ではなく gVisor（`runsc`）で動かす opt-in の設定。隔離の方式の比較と採否は `execution-isolation-options.md`（#296）。
+`docker` モードのコンテナを、ホストとカーネルを共有する runc ではなく gVisor（`runsc`）で動かす opt-in の設定。隔離の方式の比較と採否は `execution-isolation-options.md`。
 
 - 使い方: ホストの Docker に `runsc` を登録してから、`SANDBOX_RUNTIME=runsc COMPOSE_FILE=$(./scripts/compose_files.sh):docker-compose.sandbox.yml docker compose up -d`。値は `docker run --runtime=<値>` にそのまま渡す（許可リストは持たない。Kata など、ホストの Docker に登録したほかのランタイムも同じ設定で選べる）
 - 既定は空で、`docker run` の引数は今と同じ（runc）。値は `docker` モードでだけ使う。ほかのモードで値があるとサーバは起動しない
 - 登録されていないとき: mcp-server は起動時に `docker info --format '{{json .Runtimes}}'` で確かめ、無ければ `SANDBOX_RUNTIME='…' is not registered in the host's Docker (registered: …)` で起動を止める。runc に黙って戻さない（隔離を強めたつもりで強まっていない状態を作らない。`SANDBOX_MODE` の不正な値と同じ扱い）
-- 要るホストの条件: Linux 5.6 以上（gVisor の要件。カーネル 4.14 では `docker exec` が `pidfd_open` で失敗した、#298）、root で動き cgroups の使える Docker（rootless で cgroups が無いと上限が効かない）、x86_64 か arm64。KVM は要らない
+- 要るホストの条件: Linux 5.6 以上（gVisor の要件。カーネル 4.14 では `docker exec` が `pidfd_open` で失敗した）、root で動き cgroups の使える Docker（rootless で cgroups が無いと上限が効かない）、x86_64 か arm64。KVM は要らない
 - runsc を入れる手順（手で行う。インストーラは持たない）: 公式のリリースの `gvisor.tar.bz2` と `gvisor.tar.bz2.sha512` を取り、sha512 を確かめて展開し、`runsc install` で Docker に登録し、dockerd を読み直させる
 
   ```bash
@@ -106,10 +106,10 @@ Docker を使わず、mcp-server のプロセスの中でセッションごと�
   ```
 
   同じ場所の `runsc` 単体は、`20261005.0` では 404 だった（2026-10-13）
-- runsc で効かない引数と上乗せ（`execution-isolation-options.md` の 4 節「gVisor と runc（要件どおりのカーネル、#565）」）: `--memory` と `--cpus` は効く。`--pids-limit` は sandbox のホスト側のスレッドを数えるので、ゲストのスレッドには効かない（ゲストのプロセスは約 50 個で `ENOMEM` で止まる）。sandbox の中の cgroupfs は `pids.max` を `max` と見せる。上乗せは 1 回あたり 0.02〜0.13 秒、Python の処理が約 1 割
-- 上限の要件（PBI #565 の条件 3）: SANDBOX_RUNTIME を指定したときだけ --ulimit nproc=128 も足す（選択肢 A）。`SANDBOX_RUNTIME` を指定したときは `--ulimit=nproc=<SANDBOX_PIDS_LIMIT>` も付け、ゲストのスレッドにもセッションごとの上限をかける（runsc では sandbox の中のカーネルが数える）。既定の runc には付けない（runc の `RLIMIT_NPROC` はホストのユーザーごとに数え、全セッションが同じ `nobody` なので、セッションをまたいで合算される）
+- runsc で効かない引数と上乗せ（`execution-isolation-options.md` の 4 節「gVisor と runc（要件どおりのカーネル）」）: `--memory` と `--cpus` は効く。`--pids-limit` は sandbox のホスト側のスレッドを数えるので、ゲストのスレッドには効かない（ゲストのプロセスは約 50 個で `ENOMEM` で止まる）。sandbox の中の cgroupfs は `pids.max` を `max` と見せる。上乗せは 1 回あたり 0.02〜0.13 秒、Python の処理が約 1 割
+- 上限の要件: `SANDBOX_RUNTIME` を指定したときは `--ulimit=nproc=<SANDBOX_PIDS_LIMIT>` も付け、ゲストのスレッドにもセッションごとの上限をかける（runsc では sandbox の中のカーネルが数える）。既定の runc には付けない（runc の `RLIMIT_NPROC` はホストのユーザーごとに数え、全セッションが同じ `nobody` なので、セッションをまたいで合算される）
 
-## 判断（#20）
+## 判断（Docker ソケットのマウント）
 
 問い: mcp-server に Docker ソケットを見せて `docker` モードを使えるようにするか。
 
@@ -117,15 +117,15 @@ Docker を使わず、mcp-server のプロセスの中でセッションごと�
 - B: compose ではマウントしない。`docker` モードは mcp-server をホストで直接動かしたときだけ使える。compose では `off` / `inproc` だけ（受け入れ条件 2 は compose の構成では満たさない）
 - C: `docker` モードをやめ、`inproc` だけにする。受け入れ条件 2 は満たさない（PBI のスコープを変える）
 
-A を採った（決定 3）。どれを選んでも、#283 と #284 のうち `off` / `inproc` の部分は同じなので、回答を待たずに進めた（#20）。
+A を採った（決定 3）。どれを選んでも、`SandboxManager` と配線のうち `off` / `inproc` の部分は同じなので、回答を待たずに進めた。
 
 ## 確かめたこと
 
-- 2026-09-30: `SANDBOX_MODE=inproc` の mcp-server を uvicorn で起動し、`X-DAK-Session-Key` の異なる 2 つの MCP クライアント（`mcp` の `streamablehttp_client`）から呼んだ。ヘッダは `ctx.request_context.request.headers` で取れ、互いのファイルは見えず、`../` は拒まれ、TTL のあと作業ディレクトリは消えた（#284 の PR #444）。inproc の不可視と破棄は `mcp-server/tests/` の単体テストでも確かめる（#285）
+- 2026-09-30: `SANDBOX_MODE=inproc` の mcp-server を uvicorn で起動し、`X-DAK-Session-Key` の異なる 2 つの MCP クライアント（`mcp` の `streamablehttp_client`）から呼んだ。ヘッダは `ctx.request_context.request.headers` で取れ、互いのファイルは見えず、`../` は拒まれ、TTL のあと作業ディレクトリは消えた。inproc の不可視と破棄は `mcp-server/tests/` の単体テストでも確かめる
 
-- 2026-10-07: `docker` モードを rootful の Docker（cgroup v1、cgroupfs ドライバ）で `docker-compose.yml` + `docker-compose.test.yml` + `docker-compose.sandbox.yml`（`SANDBOX_TTL_SECONDS=5`）で起動し、`DAK_SANDBOX_DOCKER_TESTS=1` で `tests/integration/test_sandbox_isolation.py` を回した（4 passed、#446）。2 セッションは `run_command` でもファイル系ツールでも互いのファイルが見えず、外への接続は失敗し、`docker inspect` の `NanoCpus` / `Memory` / `PidsLimit` / `NetworkMode` / `ReadonlyRootfs` / `CapDrop` は設定どおりで、コンテナの中の cgroup にも同じ値（CPU の quota 100000 / 100 ms、メモリ 536870912、PID 128）が入り、TTL のあとコンテナは消えた。フラグ無しでは 4 件とも skip する
+- 2026-10-07: `docker` モードを rootful の Docker（cgroup v1、cgroupfs ドライバ）で `docker-compose.yml` + `docker-compose.test.yml` + `docker-compose.sandbox.yml`（`SANDBOX_TTL_SECONDS=5`）で起動し、`DAK_SANDBOX_DOCKER_TESTS=1` で `tests/integration/test_sandbox_isolation.py` を回した（4 passed）。2 セッションは `run_command` でもファイル系ツールでも互いのファイルが見えず、外への接続は失敗し、`docker inspect` の `NanoCpus` / `Memory` / `PidsLimit` / `NetworkMode` / `ReadonlyRootfs` / `CapDrop` は設定どおりで、コンテナの中の cgroup にも同じ値（CPU の quota 100000 / 100 ms、メモリ 536870912、PID 128）が入り、TTL のあとコンテナは消えた。フラグ無しでは 4 件とも skip する
 
-- 2026-10-13: `SANDBOX_RUNTIME=runsc`（gVisor release-20261005.0）の `docker` モードを、要件どおりのホスト（arm64、Amazon Linux 2023、カーネル 6.18、root の Docker 25.0.16、cgroup v2・systemd ドライバ）で `docker-compose.yml` + `docker-compose.test.yml` + `docker-compose.sandbox.yml`（`SANDBOX_TTL_SECONDS=5`）で起動し、`DAK_SANDBOX_DOCKER_TESTS=1 SANDBOX_RUNTIME=runsc` で `tests/integration/test_sandbox_isolation.py` を回した（5 passed、skip なし、#666）。セッションの作成 → `run_command` → TTL での破棄が通り、コンテナの `HostConfig.Runtime` は `runsc`、`Ulimits` に `nproc` 128。sandbox の中の cgroup は CPU の quota 100000 / メモリ 536870912 で、`pids.max` は `max` だった（上の「ランタイム」。テストは `SANDBOX_RUNTIME` があるときこの 1 項だけ比べない）。同じホストで `SANDBOX_RUNTIME` を空にすると 4 passed・1 skipped（ランタイムのテスト）で、cgroup v2 でも中の `pids.max` は 128
+- 2026-10-13: `SANDBOX_RUNTIME=runsc`（gVisor release-20261005.0）の `docker` モードを、要件どおりのホスト（arm64、Amazon Linux 2023、カーネル 6.18、root の Docker 25.0.16、cgroup v2・systemd ドライバ）で `docker-compose.yml` + `docker-compose.test.yml` + `docker-compose.sandbox.yml`（`SANDBOX_TTL_SECONDS=5`）で起動し、`DAK_SANDBOX_DOCKER_TESTS=1 SANDBOX_RUNTIME=runsc` で `tests/integration/test_sandbox_isolation.py` を回した（5 passed、skip なし）。セッションの作成 → `run_command` → TTL での破棄が通り、コンテナの `HostConfig.Runtime` は `runsc`、`Ulimits` に `nproc` 128。sandbox の中の cgroup は CPU の quota 100000 / メモリ 536870912 で、`pids.max` は `max` だった（上の「ランタイム」。テストは `SANDBOX_RUNTIME` があるときこの 1 項だけ比べない）。同じホストで `SANDBOX_RUNTIME` を空にすると 4 passed・1 skipped（ランタイムのテスト）で、cgroup v2 でも中の `pids.max` は 128
 - 2026-10-13: 同じホストで、`runsc` を登録する前と `SANDBOX_RUNTIME=nonexistent` で mcp-server を起動すると、どちらも `docker compose up --wait` が exit 1 で、コンテナは `Exited (1)`、ログに `SANDBOX_RUNTIME='…' is not registered in the host's Docker (registered: …)` が出た
 
 ## 未検証事項

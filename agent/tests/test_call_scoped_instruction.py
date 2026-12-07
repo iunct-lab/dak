@@ -1,4 +1,4 @@
-"""PBI #137 acceptance criterion 1: a `dak:instruction` passed with a call
+"""A `dak:instruction` passed with a call
 becomes that session's whole system prompt, and other sessions keep the
 default. Drives a real ADK `Runner` (same technique as
 `test_session_isolation.py`) and inspects the recorded `LlmRequest`s."""
@@ -18,7 +18,7 @@ IDENTITY = '\n\nYou are an agent. Your internal name is "dak_agent".'
 
 def _original_request(text: str) -> str:
     """The session's first user message, appended to the default instruction
-    on every call (PBI #103); `dak:instruction` replaces it too."""
+    on every call; `dak:instruction` replaces it too."""
     return f"\n\n# Original Request\n{text}"
 
 

@@ -1,4 +1,4 @@
-"""Spike #328: can ADK's McpToolset answer a server's ``elicitation/create`` (old-spec MCP)?
+"""Spike: can ADK's McpToolset answer a server's ``elicitation/create`` (old-spec MCP)?
 
 A small mcp 2.x MCPServer runs in this test (mcp-server/ is not used). Its ``confirm_probe``
 asks for confirmation with ``ctx.elicit()`` and reports whether it would have run.

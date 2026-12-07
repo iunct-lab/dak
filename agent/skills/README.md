@@ -17,7 +17,7 @@
    そのサーバが DAK の mcp-server でセッションの隔離が要るなら、そのサーバのファイル（`agent/agent_config.d/mcp_servers/<name>.yaml`）に `send_session_key: true` を書く。書かなければ `X-DAK-Session-Key`（利用者 ID とセッション ID）は送らない。
    その名前が `mcp_servers` に無い（`requires_env` の環境変数が未設定で外れたときも）と、スキルは `list_skills` に出ず、`enable_skill` は理由付きのエラーを返す。既定の mcp-server には取りに行かない。
    URL を引数に受け取って外に出るツールは、`dak_agent.outbound_url.outbound_client()` で接続し、`OutboundURLRefused` を捕まえて理由つきの文字列で返す（httpx のクライアントを自分で作らない。内部アドレス・`http`/`https` 以外のスキームを拒み、検査したアドレスに固定して接続する）。
-   許可の規則は `agent/dak_agent/permission.py` の `DEFAULT_RULES` の `Rule("local", "*", "*", "allow")` より後ろに `Rule("local", "<tool>", "*", "ask")` を足し（一致した最後の規則が効く）、`subject()` で URL の引数を返す（`fetch_url` が例。#728）。
+   許可の規則は `agent/dak_agent/permission.py` の `DEFAULT_RULES` の `Rule("local", "*", "*", "allow")` より後ろに `Rule("local", "<tool>", "*", "ask")` を足し（一致した最後の規則が効く）、`subject()` で URL の引数を返す（`fetch_url` が例）。
 3. `agent/tests/skills/` に読み込みと動作の単体テストを足す（既存の `test_*` を参考に）。
 4. `cd agent && uv run pytest -q`。必要なら統合テストでも確認する。
 

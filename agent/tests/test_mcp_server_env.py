@@ -1,4 +1,4 @@
-"""MCP servers in agent_config.yaml that need environment variables (PBI #330).
+"""MCP servers in agent_config.yaml that need environment variables.
 
 A server with `requires_env` is dropped when any of those variables is unset or
 blank; its skills are then hidden from `list_skills` and `enable_skill` refuses

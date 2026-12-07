@@ -1,4 +1,4 @@
-"""Signing the Agent Card DAK serves (PBI #638, docs/architecture/a2a.md §7).
+"""Signing the Agent Card DAK serves (docs/architecture/a2a.md §7).
 
 The key pair is made for each test run and written only under `tmp_path`.
 """

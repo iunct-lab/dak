@@ -107,6 +107,7 @@ Understanding the connectivity between containers is crucial for debugging and d
 3.  **Measurements**: Recompute every number from the raw data. State the denominator, the unit, the number of trials, and the rounding. Mark a cause you cannot conclude from the observation as a hypothesis. Attach a primary-source URL to every claim about an external specification.
 4.  **Procedures**: When you put a procedure in `README.md`, `docs/quickstart.md`, or `docs/getting-started/`, state the cwd it runs from (for example, `scripts/compose_files.sh` runs from the repo root), the environment variables it needs, and the `.env` interpolation (compose still uses the `.env` value after `unset`). Paste it and run it before you publish it.
 5.  **Renames and removals**: After you move, rename, or remove something, run `grep -rn` for the old name and check that `CLAUDE.md`, `AGENTS.md`, `docs/`, and code comments no longer use it as a current name or in a procedure (a note that records the removal as history may keep the old name). Also fix any "proposal" or "unverified" wording that stays after the decision is made.
+6.  **Design documents**: Design documents in `docs/design/` follow `docs/design/README.md` (structure and failure-path checklist).
 
 ### Hosted credentials
 *   On a host that manages secrets in AWS Systems Manager Parameter Store, credentials must be stored there as `SecureString`. This overrides the general `.env` guidance for secrets.

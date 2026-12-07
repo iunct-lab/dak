@@ -1,8 +1,8 @@
 # スキル: ADK 標準 SkillToolset へ移行するか
 
-PBI #90。DAK は独自の `SkillRegistry`（`agent/dak_agent/skill_registry.py`）と `list_skills` / `enable_skill`
+DAK は独自の `SkillRegistry`（`agent/dak_agent/skill_registry.py`）と `list_skills` / `enable_skill`
 （`agent/dak_agent/skill_tools.py`）でスキルを扱っている。google-adk の標準 `SkillToolset` に寄せて独自の保守を減らせるかを、
-機能差分（#216）と既存 3 スキル（`filesystem` / `solana_wallet` / `dependency_maintenance`）の挙動から判断する。
+機能差分と既存 3 スキル（`filesystem` / `solana_wallet` / `dependency_maintenance`）の挙動から判断する。
 
 結論: **今は移行しない（DAK 独自を維持）**。理由と、見直す条件は「判断」節。
 

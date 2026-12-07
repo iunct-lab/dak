@@ -1,7 +1,7 @@
 # DAK ハーネスギャップ分析（Claude Code 基準）と P1 実装記録
 
 目的: 「ハーネスエンジニアリングが Claude Code 等に比べて十分でない」という感を構造化し、
-既存の調査 Epic **#119**（`docs/comparison/harness-survey-2026-09/`）との整合性を保ちつつ、
+既存の調査（`docs/comparison/harness-survey-2026-09/`）との整合性を保ちつつ、
 実装済み項目と次着手順を記録する。
 
 ## 1. 現状の全体像（実測ベース）
@@ -11,7 +11,7 @@
   - `mode_manager.py`（モード切替）、`enforcer.py`（境界強制）、`harness.py`（3層コンテキスト制御・compaction）
 - **リモートツール**（MCP server, `mcp-server/main.py`）— サブエージェント / 外部ハーネスが MCP 経由で呼ぶもの
   - `deep_think`, `read_file`, `write_file`, `list_files`, `run_command`, `search_files`（従来）
-  - **新規: `grep`, `edit_file`（実装・単体テスト済み。#159）**
+  - **新規: `grep`, `edit_file`（実装・単体テスト済み）**
 
 ## 2. 今回のギャップを埋めたもの（P1 実装済み）
 
@@ -29,24 +29,24 @@ DAK の MCP 側にはそれが欠けていた。これを埋めた。
 - 統合テスト: `tests/integration/test_mcp_server.py` は `EXPECTED_TOOLS <= tools` の**部分集合**判定なので、
   新ツール追加で破損しない。
 
-## 3. まだ開いているギャップ（Epic #119 参照）
+## 3. まだ開いているギャップ
 
-| ギャップ | 状態 | 参照 |
-|---|---|---|
-| `grep` / `edit_file` | ✅ 実装・単体テスト済み（統合テスト・golden は未） | #159 |
-| planner の永続化（`write_todos` 同等） | 未着手 (P1) | #99 系 |
-| 調査サブエージェント | 未着手 (P1) | #102 系 |
-| 溢れ回復 / ウィンドウ自動検出 | 未着手 (P2) | #87 / #113 |
-| SkillToolset 移行（agentskills.io） | 未着手 (P2) | #90 |
-| 引数スキーマ違反を Observation / ReflectAndRetry | 未着手 (P2) | #108 |
-| `deep_think` の修正 | 未着手 (P2) | — |
-| sandbox-runtime で mcp-server を包む | tech-watch (P3) | #118 |
+| ギャップ | 状態 |
+|---|---|
+| `grep` / `edit_file` | ✅ 実装・単体テスト済み（統合テスト・golden は未） |
+| planner の永続化（`write_todos` 同等） | 未着手 (P1) |
+| 調査サブエージェント | 未着手 (P1) |
+| 溢れ回復 / ウィンドウ自動検出 | 未着手 (P2) |
+| SkillToolset 移行（agentskills.io） | 未着手 (P2) |
+| 引数スキーマ違反を Observation / ReflectAndRetry | 未着手 (P2) |
+| `deep_think` の修正 | 未着手 (P2) |
+| sandbox-runtime で mcp-server を包む | tech-watch (P3) |
 
 ## 4. 推奨次の着手順
 
 1. **planner の永続化**（`write_todos` 同等）→ 計画をセッション間・コンテキスト圧縮後も残す。
 2. **調査サブエージェント** → 大規模探索を主ループのコンテキストから分離。
-3. 各段で **#93 長時間タスク eval**（窓超過率・圧縮回数・キャッシュヒット率）で効果測定。
+3. 各段で **長時間タスク eval**（窓超過率・圧縮回数・キャッシュヒット率）で効果測定。
 
 ## 5. 品質の指針（CLAUDE.md / AGENTS.md 準拠）
 

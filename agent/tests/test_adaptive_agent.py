@@ -152,7 +152,7 @@ class TestAdaptiveAgent(unittest.IsolatedAsyncioTestCase):
         context._invocation_context.agent = agent
 
         # The switch happens while the switch_mode tool runs (after the
-        # permission plugin let it through), not when the model asks (#410).
+        # permission plugin let it through), not when the model asks.
         await agent.apply_switch_request(context, "test", "debugging")
 
         # Verify Switch happened
@@ -471,8 +471,7 @@ class TestAdaptiveAgent(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Plan mode", requests[1].config.system_instruction)
 
     def test_call_instruction_replaces_the_plan_too(self):
-        """`dak:instruction` makes the system prompt exactly the caller's text
-        (PBI #137), so the session plan is not appended to it."""
+        """`dak:instruction` makes the system prompt exactly the caller's text, so the session plan is not appended to it."""
         agent = AdaptiveAgent(model="test-model", name="test_agent",
                               instruction="Initial instruction", tools=self.mock_tools)
         state = {"dak_todos": [{"step": "read repo", "status": "done"}]}
@@ -591,7 +590,7 @@ class TestAdaptiveAgent(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("continue", system)
 
     async def test_original_request_survives_compaction(self):
-        """PBI #103 criterion 2: after the history holding the first user
+        """After the history holding the first user
         message was summarised, the next model request still carries it.
         Reuses test_harness's scripted run (AdaptiveAgent + harness, 8K window)."""
         from test_harness import _run
@@ -611,7 +610,7 @@ class TestAdaptiveAgent(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.state["dak_original_request"], request)
 
     def test_resolve_session_instruction_includes_handoff_when_present(self):
-        """PBI #114: the handoff is rebuilt from state into every turn's instruction."""
+        """The handoff is rebuilt from state into every turn's instruction."""
         agent = AdaptiveAgent(model="test-model", name="test_agent",
                               instruction="Initial instruction", tools=self.mock_tools)
         state = {"dak_handoff": {"objective": "Fix the login bug", "done": ["reproduced it"],
@@ -678,7 +677,7 @@ class TestAdaptiveAgent(unittest.IsolatedAsyncioTestCase):
         self.assertIn("# Handoff\nObjective: ship", requests[1].config.system_instruction)
 
     async def test_saved_handoff_reaches_a_resumed_session_in_a_new_process_verbatim(self):
-        """PBI #114 criterion 3: a session resumed by another process (a new
+        """A session resumed by another process (a new
         agent and Runner over the same session store) gets the saved handoff,
         and like the plan it skips ADK's `{name}` injection."""
         from google.adk.apps import App
@@ -713,7 +712,7 @@ class TestAdaptiveAgent(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Next steps:\n- edit {file}", system)
 
     async def test_saved_handoff_reaches_a_turn_that_comes_over_a2a(self):
-        """PBI #114 criterion 3: a turn sent over A2A (ADK's A2aAgentExecutor,
+        """A turn sent over A2A (ADK's A2aAgentExecutor,
         which the server mounts at /a2a) resumes the A2A context's session and
         gets its saved handoff."""
         from a2a.server.agent_execution import RequestContext
@@ -766,7 +765,7 @@ class TestAdaptiveAgent(unittest.IsolatedAsyncioTestCase):
         return agent, toolset, tools
 
     async def test_inject_project_instructions_stores_state_from_mcp_tool(self):
-        """PBI #115 criterion 2: the agent itself calls get_project_instructions
+        """The agent itself calls get_project_instructions
         once and keeps the text in session state."""
         agent, toolset, tools = self._project_instructions_agent(
             {"content": [{"type": "text", "text": "root rules"}]})
@@ -873,7 +872,7 @@ class TestAdaptiveAgent(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("# Project Instructions", agent._resolve_session_instruction({}, {}))
 
     async def test_inject_memory_stores_state_from_mcp_tool(self):
-        """PBI #116 criterion 2: the agent itself calls load_memory once (both
+        """The agent itself calls load_memory once (both
         scopes, already capped by the server) and keeps the text in state."""
         memory = "# User Memory\nlikes concise answers\n\n"
         agent, toolset, tools = self._project_instructions_agent(
@@ -1264,7 +1263,7 @@ def ping() -> dict:
 
 
 class TestCallLimits(unittest.IsolatedAsyncioTestCase):
-    """PBI #134: the per-turn limits on model calls, time and output tokens."""
+    """The per-turn limits on model calls, time and output tokens."""
 
     @staticmethod
     def _looping_llm(requests, delay=0.0, reply_after=None, script=None):

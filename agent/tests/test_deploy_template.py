@@ -1,5 +1,4 @@
-"""The properties of `deploy/aws/template.yaml` the cost and access limits rest on
-(PBI #135): no automatic retry, bounded concurrency, Bedrock only for the listed
+"""The properties of `deploy/aws/template.yaml` the cost and access limits rest on: no automatic retry, bounded concurrency, Bedrock only for the listed
 models, a budget notified twice, the key parameter as the only SSM read, and no key
 value anywhere in `deploy/aws/`."""
 import re
@@ -88,7 +87,7 @@ def test_table_access_is_only_what_jobs_and_sessions_use(function):
 
 
 def test_enforcer_mode_is_off_by_default_and_passed_to_the_function(template, function):
-    # PBI #879: Enforcer Mode brings ask_question / attempt_answer
+    # Enforcer Mode brings ask_question / attempt_answer
     param = template["Parameters"]["EnforcerMode"]
     assert (param["Default"], param["AllowedValues"]) == ("false", ["true", "false"])
     assert function["Environment"]["Variables"]["ENABLE_ENFORCER_MODE"] == {"Ref": "EnforcerMode"}

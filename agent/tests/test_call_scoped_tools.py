@@ -1,4 +1,4 @@
-"""PBI #136: `dak:tools` chooses the tools of a call. Drives a real ADK
+"""`dak:tools` chooses the tools of a call. Drives a real ADK
 `Runner` (same technique as `test_call_scoped_instruction.py`) and inspects
 the tool declarations on the recorded `LlmRequest`s."""
 from unittest.mock import AsyncMock, MagicMock, patch

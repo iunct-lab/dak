@@ -1,9 +1,9 @@
-"""How ADK's ContextCacheConfig meets DAK's compaction and local-LLM routes (PBI #94).
+"""How ADK's ContextCacheConfig meets DAK's compaction and local-LLM routes.
 
 Free checks only: whether the cache setting still reaches every model request
 once compaction has rewritten the history, and whether the cache marks LiteLLM
 derives from it leave the process on the two local-LLM routes. Whether a
-provider then actually hits its cache is measured separately (#225).
+provider then actually hits its cache is measured separately.
 """
 import json
 import threading

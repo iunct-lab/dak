@@ -1,4 +1,4 @@
-"""The shipped web_search skill and its Tavily server in agent_config.d/ (#332, #859).
+"""The shipped web_search skill and its Tavily server in agent_config.d/.
 
 The skill takes its tools from the `tavily` MCP server, which exists only when
 TAVILY_API_KEY is set; the key itself is never written to a repository file.

@@ -52,7 +52,7 @@ Vitest + `vi.mock()` によるモジュール単位モック。`FakeContentGener
 
 `npm run preflight` は「PR の最後にのみ実行し、失敗したら個別の速いコマンドで直してから再実行」が明文化されており、DAK の 3 層テスト戦略と同じ「速い順」思想。サブエージェントは「メインのコンテキスト/ツールセットを汚さない専門家」。
 
-**ADK が既にネイティブに持つもの**: ツール呼び出しの状態機械やターン実行ループは ADK の `LlmAgent` / イベントループが担っており Scheduler 相当の自作は不要。モデルフォールバックチェーンは LiteLLM の `fallbacks` で代替可能。GEMINI.md 階層探索は ADK にも Goose にも標準実装が無く、必要なら DAK 側で薄く自作（#115）。
+**ADK が既にネイティブに持つもの**: ツール呼び出しの状態機械やターン実行ループは ADK の `LlmAgent` / イベントループが担っており Scheduler 相当の自作は不要。モデルフォールバックチェーンは LiteLLM の `fallbacks` で代替可能。GEMINI.md 階層探索は ADK にも Goose にも標準実装が無く、必要なら DAK 側で薄く自作（AGENTS.md 探索規則）。
 
 ---
 
@@ -101,13 +101,13 @@ developer 拡張（`agents/platform_extensions/developer/`）は `write / edit /
 
 ## DAK が設計を参考にすべき候補（ランク付き）
 
-1. **ツール呼び出し反復検出（Gemini CLI `loopDetectionService.ts`）** — S/M。周期長 1〜5 の完全一致検出（閾値 5）を ADK の `before_tool_callback` で。検出したら Observation として「同じ呼び出しを繰り返しています」を返す。LLM ダブルチェックは小型モデル運用ではコスト対効果が薄いため後回し。→ #99
-2. **編集失敗時の LLM 自己修正（Gemini CLI `utils/llm-edit-fixer.ts`）** — M。文字列置換が曖昧一致・複数マッチで失敗した場合、1 回だけ小型 LLM で `old_string` を訂正。「1 回だけ」「ファイル未変更のハッシュ確認」の歯止めが必須。mcp-server の独立性を壊さないため agent 側で実装するのが筋。→ #86
-3. **要約後のインフレ検出/失敗ガード（Gemini CLI `COMPRESSION_FAILED_*`）** — S。要約結果のトークン数が元より増えていないかを検証し、失敗時はトランケートのみにフォールバック。→ #103 / #88
-4. **SmartApprove の read_only_hint 優先ショートカット（Goose `permission_inspector.rs`）** — S。MCP ツールのアノテーション（read_only_hint）がある読み取り系は確認をスキップし、書き込み系のみ確認。LLM ベースの分類は複雑さの割に効果が薄いため見送り。→ #101
-5. **プロンプトインジェクション対策の「信頼できないデータ」明示パターン（Goose `permission_judge.rs`）** — S。`meta_llm.py` や `enforcer.py` で LLM 判定にツール引数/ファイル内容を渡す際に「UNTRUSTED」封入 + 漏洩なしテスト。→ #101 / #92
-6. **サブエージェント間の作業分担を自然文で明記（Goose `summon.rs`）** — S。「Delegates cannot coordinate. Same-file work = conflicts. Research: parallelize freely」を A2A ピア/サブエージェントの description に。→ #85
-7. **サブディレクトリ単位の遅延ヒントロード（Goose `SubdirectoryHintTracker`）** — M。`after_tool_callback` でアクセスしたディレクトリを監視し、未ロードの指示ファイルだけ遅延注入。8K 窓で有効。→ #115
+1. **ツール呼び出し反復検出（Gemini CLI `loopDetectionService.ts`）** — S/M。周期長 1〜5 の完全一致検出（閾値 5）を ADK の `before_tool_callback` で。検出したら Observation として「同じ呼び出しを繰り返しています」を返す。LLM ダブルチェックは小型モデル運用ではコスト対効果が薄いため後回し。→ 実行ガード
+2. **編集失敗時の LLM 自己修正（Gemini CLI `utils/llm-edit-fixer.ts`）** — M。文字列置換が曖昧一致・複数マッチで失敗した場合、1 回だけ小型 LLM で `old_string` を訂正。「1 回だけ」「ファイル未変更のハッシュ確認」の歯止めが必須。mcp-server の独立性を壊さないため agent 側で実装するのが筋。→ 編集失敗時の自己修正
+3. **要約後のインフレ検出/失敗ガード（Gemini CLI `COMPRESSION_FAILED_*`）** — S。要約結果のトークン数が元より増えていないかを検証し、失敗時はトランケートのみにフォールバック。→ 圧縮の保持構造 / 溢れ回復
+4. **SmartApprove の read_only_hint 優先ショートカット（Goose `permission_inspector.rs`）** — S。MCP ツールのアノテーション（read_only_hint）がある読み取り系は確認をスキップし、書き込み系のみ確認。LLM ベースの分類は複雑さの割に効果が薄いため見送り。→ 宣言的な権限ルール
+5. **プロンプトインジェクション対策の「信頼できないデータ」明示パターン（Goose `permission_judge.rs`）** — S。`meta_llm.py` や `enforcer.py` で LLM 判定にツール引数/ファイル内容を渡す際に「UNTRUSTED」封入 + 漏洩なしテスト。→ 宣言的な権限ルール / adaptive mode の評価
+6. **サブエージェント間の作業分担を自然文で明記（Goose `summon.rs`）** — S。「Delegates cannot coordinate. Same-file work = conflicts. Research: parallelize freely」を A2A ピア/サブエージェントの description に。→ サブエージェント
+7. **サブディレクトリ単位の遅延ヒントロード（Goose `SubdirectoryHintTracker`）** — M。`after_tool_callback` でアクセスしたディレクトリを監視し、未ロードの指示ファイルだけ遅延注入。8K 窓で有効。→ AGENTS.md 探索規則
 8. **ツールペア要約（Goose `compute_tool_call_cutoff`）** — 参考にしない。DAK の artifact 退避 + paging のほうが決定論的で LLM 呼び出しコストも無い。
 9. **バックグラウンドシェル実行とドレインタイムアウト** — 優先度低。mcp-server をステートレスに保つ原則と衝突しうる。
 10. **他社 CLI エージェントをプロバイダとしてラップ（Goose `manages_own_context()`）** — 見送り。DAK の主要ユースケースと目的が異なる。
@@ -116,7 +116,7 @@ developer 拡張（`agents/platform_extensions/developer/`）は `write / edit /
 
 - Gemini CLI の `Turn` / `Scheduler` によるツール呼び出し状態機械とストリーム処理は ADK の `LlmAgent` 実行ループと `FunctionTool` 機構が担う。
 - モデルフォールバックチェーン（pro→flash→flash-lite）は LiteLLM の `fallbacks` / `model_group` で代替可能。
-- GEMINI.md 階層探索は ADK にも Goose にも標準実装が無く、必要なら DAK 側で薄く自作（#115）。
+- GEMINI.md 階層探索は ADK にも Goose にも標準実装が無く、必要なら DAK 側で薄く自作（AGENTS.md 探索規則）。
 
 ## 総括
 

@@ -2,19 +2,19 @@
 
 ADK's `AgentTool` runs the sub-agent in its own session, so the files it reads
 and the tool results it sees never enter the parent's session: the parent gets
-only the sub-agent's final answer as the tool's result (#85).
+only the sub-agent's final answer as the tool's result.
 
 The sub-agent gets only the default MCP server's read-only tools; it cannot
 write files or run commands. It runs on the model the calling agent uses in
 that call (a caller's `dak:model` too), so delegated reads go to that model.
 Its MCP calls carry the parent session's key, so in an isolated sandbox it
-reads the parent's workspace, not the empty one of its own session (#527).
+reads the parent's workspace, not the empty one of its own session.
 
 A call the sub-agent must have confirmed (a `*.env` read by default) becomes a
 pending approval of the `dak_explorer` call in the parent session. The
 sub-agent's session is kept in the parent's session service until the answer
 comes, then gets the same answer and runs on, so a restart in between does not
-lose it (#535). A confirmation the sub-agent asks for after that is pending
+lose it. A confirmation the sub-agent asks for after that is pending
 in the parent session again.
 """
 import asyncio
@@ -81,7 +81,7 @@ def _confirmation_answers(session, confirmation) -> types.Content:
 async def _ask_again(ctx, tool_context, args) -> None:
     """ADK turns a requested confirmation into a pending approval only for a call it has not resumed.
     A resumed call (answered once, or approved before it ran) adds that event itself, in the shape and
-    place ADK gives it: before the call's response, which carries the request (#535, PR #680 review)."""
+    place ADK gives it: before the call's response, which carries the request."""
     confirmation = tool_context.actions.requested_tool_confirmations[tool_context.function_call_id]
     request_id = f"adk-{uuid.uuid4()}"
     original = {"id": tool_context.function_call_id, "name": EXPLORER_NAME, "args": args}
@@ -104,7 +104,7 @@ class _ExplorerTool(AgentTool):
         ctx = tool_context._invocation_context
         model = ctx.agent.canonical_model
         # the sub-agent's session does not hold the key; it comes from the parent's context only,
-        # not from session state the caller could write (#527)
+        # not from session state the caller could write
         headers = session_key_header(tool_context)
         toolset = _read_only_toolset(self._mcp_url, lambda _ctx: headers)
         # a copy per call: sessions run at once, and the sub-runner closes only this call's toolset

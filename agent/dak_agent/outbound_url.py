@@ -1,5 +1,5 @@
 """
-Destination check for tools that take a URL and go outside (SSRF guard, #728).
+Destination check for tools that take a URL and go outside (SSRF guard).
 
 A URL is refused unless its scheme is http/https, its host is not a single-label name
 (`localhost`, a compose service name), and every address the host resolves to is a public

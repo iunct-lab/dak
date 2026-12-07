@@ -1,4 +1,4 @@
-"""The default compose publishes every service on the loopback (#731, #932).
+"""The default compose publishes every service on the loopback.
 
 mcp-server has no auth (run_command, file tools), the agent and the BFF have none either, and the DB
 holds the conversation history, so the default stack publishes them on 127.0.0.1 only

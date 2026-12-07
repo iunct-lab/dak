@@ -97,7 +97,7 @@ llama-server も既定はループバックバインド）。ホストの `curl 
 `ssh -N -L 0.0.0.0:18080:localhost:8080 <gpu-host>`（または llama-server 側を
 `--host 0.0.0.0` で起動）にする。macOS / Docker Desktop では不要。
 同じ失敗クラスの前例: `docker-compose.local-llm.yml` のコメントと
-以前の `nightly-eval.yml`（#822 でやめた）の `OLLAMA_HOST=0.0.0.0` と同じ。
+以前の `nightly-eval.yml`（2026-10-17 にやめた）の `OLLAMA_HOST=0.0.0.0` と同じ。
 
 ## スモーク実行時の注意
 
@@ -128,7 +128,7 @@ golden 化して決定論スイートに還元する（`docs/eval/README.md` の
 
 ## CI での利用について
 
-GitHub Actions の無料ランナーは CPU のみで、以前の nightly-eval（#822 でやめた）は Ollama を
+GitHub Actions の無料ランナーは CPU のみで、以前の nightly-eval（2026-10-17 にやめた）は Ollama を
 使っている。llama.cpp を CI に載せる価値が出るのは GPU 付き self-hosted
 runner（Ubuntu GPU サーバ）を導入する場合 — これは別 Issue で検討。
 その際はセクション C の Linux ループバックバインドの注意が必ず該当する。

@@ -33,13 +33,13 @@ Compose に入るのはモデル名とパラメーター名だけ。`agent/entry
 
 ## GitHub の定期保守
 
-定期の workflow は #822 でやめた（Actions の secret と変数も消した）。手元で `dak-maint` を回すときは、環境変数 `MAINT_LLM_*` で渡す。次の既定値を使う。
+定期の workflow は 2026-10-17 にやめた（Actions の secret と変数も消した）。手元で `dak-maint` を回すときは、環境変数 `MAINT_LLM_*` で渡す。次の既定値を使う。
 
 ```bash
 export MAINT_LLM_MODEL=anthropic/claude-haiku-5-5   # MAINT_LLM_API_KEY は環境から渡し、ファイルに書かない
 ```
 
-`MAINT_LLM_BASE_URL` は設定しない。Bedrock 用の OIDC のロールは #822 で消した。
+`MAINT_LLM_BASE_URL` は設定しない。Bedrock 用の OIDC のロールは 2026-10-17 に消した。
 `dak-maint triage` はキーと Anthropic モデルがある場合に LLM 評価を選択する。
 
 定期保守は native Messages API を使い、Haiku 5.5 が拒否する `temperature=0`
@@ -48,4 +48,4 @@ export MAINT_LLM_MODEL=anthropic/claude-haiku-5-5   # MAINT_LLM_API_KEY は環�
 
 公式: [Haiku 5.5 移行ガイド](https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide)。
 
-設定後の最小通信確認（`verify-anthropic` workflow）は #822 でやめた。手元で `dak-maint` を回して確かめる。実通信には API 利用量が発生する。
+設定後の最小通信確認（`verify-anthropic` workflow）は 2026-10-17 にやめた。手元で `dak-maint` を回して確かめる。実通信には API 利用量が発生する。

@@ -64,7 +64,7 @@ def ask_question(questions: list[str], context: str, tool_context):
         context: Why these questions are needed.
     """
     # With other calls, a confirmation could wait alongside the question, and
-    # answering one would drop the other (#427): only the others go on.
+    # answering one would drop the other: only the others go on.
     siblings = _sibling_calls(tool_context)
     if siblings:
         return {"error": f"ask_question must be called alone, not in the same response as other tools "
@@ -297,7 +297,7 @@ async def switch_mode(tool_context, reason: str = "", new_focus: str = "") -> st
     2. Call `switch_mode(reason="...", new_focus="...")` to switch to a mode that includes the desired tools.
     """
     # The switch happens here, while the tool runs: only a call that the
-    # permission plugin let through (allowed, or approved) switches (#410).
+    # permission plugin let through (allowed, or approved) switches.
     agent = getattr(getattr(tool_context, "_invocation_context", None), "agent", None)
     apply_switch = getattr(agent, "apply_switch_request", None)
     if apply_switch is not None:

@@ -1,4 +1,4 @@
-"""agent/scripts/measure_prompt_cache.py against a stand-in Bedrock Converse server (PBI #94, Task #225)."""
+"""agent/scripts/measure_prompt_cache.py against a stand-in Bedrock Converse server."""
 import importlib.util
 import json
 import threading

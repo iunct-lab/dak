@@ -123,6 +123,22 @@ CLAUDE = "fake-claude"
 ON_CLAUDE = {"dak:model": f"anthropic/{CLAUDE}"}
 
 
+# The caller's inspection endpoint, as the agent container reaches it
+# (allowed by DAK_ALLOWED_INSPECTION_URLS in compose/test/inspection.yml).
+INSPECT_URL = "http://inspect-server:8080/validate"
+DATE_MISSING = {"valid": False, "errors": [{"path": "date", "message": "date is missing"}]}
+
+
+def _script_inspection(*verdicts):
+    httpx.delete(f"{INSPECT_SERVER_URL}/script", timeout=10.0)
+    if verdicts:
+        httpx.post(f"{INSPECT_SERVER_URL}/script", json={"verdicts": list(verdicts)}, timeout=10.0).raise_for_status()
+
+
+def _inspected() -> list:
+    return httpx.get(f"{INSPECT_SERVER_URL}/requests", timeout=10.0).json()
+
+
 def _anthropic_tool_names(entry: dict) -> list:
     return [t["name"] for t in entry.get("tools") or []]
 
@@ -165,20 +181,43 @@ def test_tool_call_reply_not_matching_output_schema_is_regenerated_without_tools
 
 
 def test_tool_call_reply_failing_every_attempt_ends_with_inspection_failed(agent, fake_llm):
+    """Every reply passes the output schema; only the caller's inspection fails,
+    and it sees the `set_model_response` `response` of the tool loop."""
     fake_llm.clear(CLAUDE)
+    _script_inspection(DATE_MISSING, DATE_MISSING, DATE_MISSING)
     fake_llm.script(CLAUDE, [fake_llm.tool_call("read_file", path="README.md"),
-                             fake_llm.tool_call("set_model_response", response={"note": "x"})]
+                             fake_llm.tool_call("set_model_response", response={"date": "2026-09-22"})]
                     # regenerations carry no tools, so they come back as text
-                    + [fake_llm.text('{"note": "y"}')] * 4)
+                    + [fake_llm.text('{"date": "2026-09-23"}')] * 2)
 
     events = _run(agent, agent.create_session(), "read the README, then when?",
                   {**CALLER_MCP_TOOLS, **ON_CLAUDE, "dak:output_schema": DATE_SCHEMA,
-                   "dak:inspection": {"json_schema": DATE_SCHEMA}})
+                   "dak:inspection": {"http": {"url": INSPECT_URL}}})
 
     failure = json.loads(event_texts(events)[-1])
     assert failure["error"] == "inspection_failed", f"events: {events}"
     assert failure["attempts"] == 3
+    assert failure["issues"] == DATE_MISSING["errors"]
+    assert _inspected()[0] == {"date": "2026-09-22"}  # the `response` argument reached the inspection
+    assert len(_inspected()) == 3
     assert len(fake_llm.requests(CLAUDE)) == 1 + 3  # the tool call, then 3 attempts
+
+
+def test_set_model_response_beside_another_tool_call_is_regenerated(agent, fake_llm):
+    """A `set_model_response` in the same reply as another tool call is not taken
+    as the answer: the reply is regenerated without tools."""
+    fake_llm.clear(CLAUDE)
+    fake_llm.script(CLAUDE, [fake_llm.tool_calls(fake_llm.tool_call("read_file", path="README.md"),
+                                                 fake_llm.tool_call("set_model_response", response={"note": "x"})),
+                             fake_llm.text('{"date": "2026-09-22"}')])
+
+    events = _run(agent, agent.create_session(), "read the README, then when?",
+                  {**CALLER_MCP_TOOLS, **ON_CLAUDE, "dak:output_schema": DATE_SCHEMA})
+
+    assert json.loads(event_texts(events)[-1]) == {"date": "2026-09-22"}, f"events: {events}"
+    requests = fake_llm.requests(CLAUDE)
+    assert len(requests) == 2
+    assert _anthropic_tool_names(requests[1]) == ["json_tool_call"]
 
 
 def test_caller_mcp_not_in_the_allow_list_is_refused(agent, fake_llm):
@@ -211,22 +250,6 @@ def test_unreachable_caller_mcp_ends_the_turn_with_a_reason(agent, fake_llm):
     content = system["content"] if isinstance(system["content"], str) else "".join(
         c.get("text", "") for c in system["content"])
     assert url in content  # the model was told which tools are unavailable
-
-
-# The caller's inspection endpoint, as the agent container reaches it
-# (allowed by DAK_ALLOWED_INSPECTION_URLS in compose/test/inspection.yml).
-INSPECT_URL = "http://inspect-server:8080/validate"
-DATE_MISSING = {"valid": False, "errors": [{"path": "date", "message": "date is missing"}]}
-
-
-def _script_inspection(*verdicts):
-    httpx.delete(f"{INSPECT_SERVER_URL}/script", timeout=10.0)
-    if verdicts:
-        httpx.post(f"{INSPECT_SERVER_URL}/script", json={"verdicts": list(verdicts)}, timeout=10.0).raise_for_status()
-
-
-def _inspected() -> list:
-    return httpx.get(f"{INSPECT_SERVER_URL}/requests", timeout=10.0).json()
 
 
 def test_inspection_passes_on_first_try_when_valid(agent, fake_llm):

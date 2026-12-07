@@ -1,4 +1,4 @@
-"""End-to-end regression tests for PBI #133: one AdaptiveAgent instance is
+"""End-to-end regression tests: one AdaptiveAgent instance is
 shared by every session in the process. These drive a real ADK `Runner`
 (not mocks) to confirm that:
 
@@ -141,8 +141,7 @@ async def test_skill_enabled_in_one_turn_is_restored_on_the_next_turn():
 
 @pytest.mark.asyncio
 async def test_skill_survives_a_brand_new_agent_instance_for_the_same_session():
-    """Regression test for the PBI's second acceptance criterion: state must
-    survive the AdaptiveAgent instance being recreated (e.g. a redeployed
+    """State must survive the AdaptiveAgent instance being recreated (e.g. a redeployed
     process), as long as the session (and its persisted `state`) continues."""
     from google.adk.apps import App
     from google.adk.artifacts import InMemoryArtifactService
@@ -169,7 +168,7 @@ async def test_skill_survives_a_brand_new_agent_instance_for_the_same_session():
 async def test_switch_mode_in_one_session_does_not_leak_into_another():
     """Same regression as `enable_skill`, but for the `switch_mode` path
     (ModeManager's first-turn/switch-request flags and the resulting mode
-    instruction), which is the other half of PBI #133's acceptance criteria."""
+    instruction), which is the other half of the same bug."""
     from google.adk.apps import App
     from google.adk.artifacts import InMemoryArtifactService
     from google.adk.sessions import InMemorySessionService

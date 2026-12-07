@@ -9,12 +9,12 @@ account, a role name or a key: they are parameters.
 - `DakFunction`: the image from `agent/Dockerfile.lambda`, arm64, 1536 MB, 900 s, with
   `MaximumRetryAttempts: 0` (an automatic retry would bill the LLM call again),
   `ReservedConcurrency` (default 2) and the per-turn limits `DAK_MAX_LLM_CALLS` /
-  `DAK_MAX_OUTPUT_TOKENS` / `DAK_MAX_TURN_SECONDS` (#134).
+  `DAK_MAX_OUTPUT_TOKENS` / `DAK_MAX_TURN_SECONDS`.
 - `JobTable`: on-demand DynamoDB, keys `pk` / `sk`, TTL `expires_at`.
 - `AWS::Lambda::Permission` for `CallerRoleArn` (and `SecondCallerRoleArn`): only these roles
   may `lambda:InvokeFunction`. Developers are not allowed on DAK; they assume the caller's role.
   How a caller calls the function (streaming, request and result shapes, its own MCP server,
-  the IAM steps) is in `docs/architecture/serverless.md`, "呼び出し元との契約（#837）".
+  the IAM steps) is in `docs/architecture/serverless.md`, "呼び出し元との契約".
 - `Budget`: monthly `BudgetLimitUsd` (default 10), notified at 50% and 100% of the actual cost.
   It covers the whole account unless you add a cost filter.
 

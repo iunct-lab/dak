@@ -40,7 +40,7 @@ def test_card_url_is_read_from_the_config(tmp_path):
     assert other.card_url is None
 
 
-# --- the peer's card signature (PBI #638, docs/architecture/a2a.md §7) ---
+# --- the peer's card signature (docs/architecture/a2a.md §7) ---
 # Keys are made for each test run and written only under tmp_path.
 
 import json  # noqa: E402
@@ -154,7 +154,7 @@ def test_signature_status_unreadable_public_key_raises(keys, tmp_path, monkeypat
 
 
 def test_invalid_peer_is_still_a_sub_agent(keys, tmp_path, monkeypatch, caplog):
-    """The result is for the agent to read; the system does not drop the peer (#318)."""
+    """The result is for the agent to read; the system does not drop the peer."""
     _, public = keys
     other_private, _ = _key_pair(tmp_path, "other")
     monkeypatch.setattr(a2a_peer_manager, "fetch_agent_card", lambda url, timeout=10.0: _signed(other_private))
@@ -211,7 +211,7 @@ def test_a_peer_without_a_url_is_skipped_and_the_others_stay(caplog, monkeypatch
     assert "broken" in caplog.text
 
 
-# --- the peer's card description and skills (PBI #639, docs/architecture/a2a.md §7) ---
+# --- the peer's card description and skills (docs/architecture/a2a.md §7) ---
 
 from a2a.types import AgentSkill  # noqa: E402
 

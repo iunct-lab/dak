@@ -1,8 +1,8 @@
 # MCP の入力要求の往復（MRTR）と Tasks 拡張: 採否の比較
 
-PBI #326（Task #329）。MCP 2026-07-28 版の入力要求の往復（MRTR、SEP-2322）を危険操作の確認・Payment Required・質問に使うか、
-Tasks 拡張（`io.modelcontextprotocol/tasks`、SEP-2663）を `run_command` の長い実行に使うかを、試作（#327・#328）と一次資料をもとに比べる。
-2026-07-28 版の影響の全体と扱い先は `docs/design/mcp-2026-07-28.md`（#322）。
+MCP 2026-07-28 版の入力要求の往復（MRTR、SEP-2322）を危険操作の確認・Payment Required・質問に使うか、
+Tasks 拡張（`io.modelcontextprotocol/tasks`、SEP-2663）を `run_command` の長い実行に使うかを、試作と一次資料をもとに比べる。
+2026-07-28 版の影響の全体と扱い先は `docs/design/mcp-2026-07-28.md`。
 
 ## 一次資料（確認日 2026-10-27）
 
@@ -33,17 +33,17 @@ Tasks 拡張（`io.modelcontextprotocol/tasks`、SEP-2663）を `run_command` �
 
 | 事実 | 根拠 |
 |---|---|
-| 2026-07-28 版のクライアントには、mcp-server の試作ツール `confirm_probe` が `input_required`（`requestState` と `elicitation/create` の問い 1 つ）を返す。`inputResponses` で `proceed=true` と答えたときだけファイルを作り、`proceed=false`・拒否（decline）では作らずに `Not executed: <理由>` を返す | `mcp-server/tests/test_mrtr_probe.py` の `test_probe_input_required`・`test_probe_proceed`・`test_probe_decline`・`test_probe_rejected_question`（#327） |
-| 確認の答えは、確認したときの引数に縛られる。別のパスで前の `requestState` をやり直すと SDK が `Invalid or expired requestState` で拒む（問いの文面からパスを外しても同じだったのは手元の確認で、テストにはしていない）。ただし resolver（問い）はツールの本体より先に走るので、試作ではパスの検査が問いの後になる（範囲外のパスでも一度聞いてから拒む）。聞く前に拒むなら resolver の中で検査する | `test_probe_answer_is_bound_to_the_path`・`test_probe_refuses_path_outside_tmp`（#327） |
-| 旧仕様のセッションでは SDK が `elicitation/create` に切り替える（`-32603` にならない）。ただし DAK の mcp-server と同じ `json_response=True` では送り返す道が無く、「this transport context has no back-channel for server-initiated requests」で失敗する。SSE で応答すれば問いが届いて答えられる | `test_probe_legacy_session`（xfail）・`test_probe_legacy_session_over_sse`（#327） |
-| ADK の `McpToolset(elicitation_callback=...)` は、旧仕様で SSE で応答するサーバなら問いを受けて答えられる | `agent/tests/test_mcp_elicitation_probe.py` の `test_accept_runs_the_tool`・`test_decline_does_not_run_the_tool`（#328） |
-| コールバックは toolset ごとに 1 つで、引数に ADK の `ToolContext` は無い。ただし mcp 2.x ではツール呼び出しのタスクの中で動くので、`before_tool_callback` で ContextVar に置いた `ToolContext` をコールバックから読める（#328 の時点の mcp 1.x では読めなかった） | `test_callback_runs_in_the_tool_calls_task`（#328 のテストを #561 で mcp 2.x に合わせて直したもの） |
+| 2026-07-28 版のクライアントには、mcp-server の試作ツール `confirm_probe` が `input_required`（`requestState` と `elicitation/create` の問い 1 つ）を返す。`inputResponses` で `proceed=true` と答えたときだけファイルを作り、`proceed=false`・拒否（decline）では作らずに `Not executed: <理由>` を返す | `mcp-server/tests/test_mrtr_probe.py` の `test_probe_input_required`・`test_probe_proceed`・`test_probe_decline`・`test_probe_rejected_question` |
+| 確認の答えは、確認したときの引数に縛られる。別のパスで前の `requestState` をやり直すと SDK が `Invalid or expired requestState` で拒む（問いの文面からパスを外しても同じだったのは手元の確認で、テストにはしていない）。ただし resolver（問い）はツールの本体より先に走るので、試作ではパスの検査が問いの後になる（範囲外のパスでも一度聞いてから拒む）。聞く前に拒むなら resolver の中で検査する | `test_probe_answer_is_bound_to_the_path`・`test_probe_refuses_path_outside_tmp` |
+| 旧仕様のセッションでは SDK が `elicitation/create` に切り替える（`-32603` にならない）。ただし DAK の mcp-server と同じ `json_response=True` では送り返す道が無く、「this transport context has no back-channel for server-initiated requests」で失敗する。SSE で応答すれば問いが届いて答えられる | `test_probe_legacy_session`（xfail）・`test_probe_legacy_session_over_sse` |
+| ADK の `McpToolset(elicitation_callback=...)` は、旧仕様で SSE で応答するサーバなら問いを受けて答えられる | `agent/tests/test_mcp_elicitation_probe.py` の `test_accept_runs_the_tool`・`test_decline_does_not_run_the_tool` |
+| コールバックは toolset ごとに 1 つで、引数に ADK の `ToolContext` は無い。ただし mcp 2.x ではツール呼び出しのタスクの中で動くので、`before_tool_callback` で ContextVar に置いた `ToolContext` をコールバックから読める（mcp 1.x では読めなかった） | `test_callback_runs_in_the_tool_calls_task`（mcp 2.x に合わせて直したテスト） |
 | コールバックが待つ間、ツール呼び出しは開いたまま。`sse_read_timeout`（既定 300 秒）で切れる | `test_open_call_is_bounded_by_sse_read_timeout` |
 | `json_response=True` のサーバ（DAK の mcp-server と同じ）では問いが届かず、mcp 2.x では「no back-channel」のエラーですぐ終わる | `test_json_response_server_cannot_elicit` |
 
 ### 今の版（google-adk 2.12.0 + mcp 2.3.0）での手元の確認
 
-#328 の後にエージェントは mcp 2.x と 2026-07-28 版の接続に移った（`docs/design/mcp-2026-07-28.md` の「エージェント側の接続」）。
+試作の後にエージェントは mcp 2.x と 2026-07-28 版の接続に移った（`docs/design/mcp-2026-07-28.md` の「エージェント側の接続」）。
 そこで、`confirm_probe` と同じ形（`Resolve` + `Elicit`）のツールを持つ mcp 2.3.0 のサーバを uvicorn で立て、
 `McpToolset(elicitation_callback=...)`（常に accept を返すコールバック）から `run_async` で呼んだ（2026-10-27、テストにはしていない）:
 
@@ -62,17 +62,17 @@ Tasks 拡張（`io.modelcontextprotocol/tasks`、SEP-2663）を `run_command` �
 
 - **確認**: `agent/dak_agent/permission.py` の `PermissionPlugin.before_tool_callback` が、ツールと引数ごとに allow / ask / deny を決める。
   ask なら ADK の `tool_context.request_confirmation(...)` で確認を求め、invocation はそこで終わる（HTTP の接続は残らない）。
-  答えは同じセッションへの次の `POST /run` の functionResponse で、どのクライアントからでも返せる（#100、`docs/design/approval-queue.md`）。
+  答えは同じセッションへの次の `POST /run` の functionResponse で、どのクライアントからでも返せる（`docs/design/approval-queue.md`）。
   保留の一覧はセッションのイベントから作る（`agent/dak_agent/approvals.py`、期限は `DAK_APPROVAL_TIMEOUT_SECONDS`、既定 900 秒）
 - **Payment Required**: エージェントの中のスキルのツールが `PaymentRequiredError`（`agent/dak_agent/errors.py`）を投げ、
   `adaptive_agent.py::_on_tool_error` が `handlers/payment_handler.py` で構造化した Observation にする（`ENABLE_AP2_PROTOCOL=true` のとき）。
   払うかどうかはモデルが決める（「we never auto-pay」）。リモートの MCP サーバが支払いを求める経路は無い
 - **質問**: `agent/dak_agent/builtin_tools.py` の `ask_question` が問いを返して invocation を終える。答えは次の利用者のメッセージ
 
-| | 方式 | どこで止まるか | 誰が決めるか | 別クライアントから答えられるか（#100） | 今の ADK で動くか | 暗黙の決済・自動承認が入らないか |
+| | 方式 | どこで止まるか | 誰が決めるか | 別クライアントから答えられるか | 今の ADK で動くか | 暗黙の決済・自動承認が入らないか |
 |---|---|---|---|---|---|---|
 | 確認 | 今（`PermissionPlugin` + `request_confirmation`） | エージェント。ツールを呼ぶ前に invocation を終える | 利用者（規則で allow / deny が決まるものは規則） | 答えられる（`/approvals` と functionResponse） | 動く | 入らない。答えが無ければ実行しない |
-| 確認 | MRTR（サーバが `input_required` を返す） | MCP サーバ。ツールの中で問いを返し、クライアントがやり直すまで実行しない | サーバが問い、クライアントが答える。DAK では `elicitation_callback` が答えを作る | 今は答えられない。コールバックは ContextVar 経由で `ToolContext` を読めるが（mcp 2.x、#328 のテスト）、問いをセッションのイベントにする道が無いので `/approvals` に出ず、答えを待つ間は呼び出しが開いたまま（`sse_read_timeout` まで）。2026-07-28 版なら呼び出しは開いたままにならず、`requestState` を持って後でやり直せる形だが、ADK はそれを扱わない | 動かない（上の手元の確認。既定の接続ではエラー、旧仕様でも `json_response=True` では届かない） | サーバ側は入らない（答えがあるまで実行しない、#327 のテスト）。ただしコールバックが自動で accept すると自動承認になる。コールバックは利用者に聞く形にしなければならない |
+| 確認 | MRTR（サーバが `input_required` を返す） | MCP サーバ。ツールの中で問いを返し、クライアントがやり直すまで実行しない | サーバが問い、クライアントが答える。DAK では `elicitation_callback` が答えを作る | 今は答えられない。コールバックは ContextVar 経由で `ToolContext` を読めるが（mcp 2.x のテスト）、問いをセッションのイベントにする道が無いので `/approvals` に出ず、答えを待つ間は呼び出しが開いたまま（`sse_read_timeout` まで）。2026-07-28 版なら呼び出しは開いたままにならず、`requestState` を持って後でやり直せる形だが、ADK はそれを扱わない | 動かない（上の手元の確認。既定の接続ではエラー、旧仕様でも `json_response=True` では届かない） | サーバ側は入らない（答えがあるまで実行しない、試作のテスト）。ただしコールバックが自動で accept すると自動承認になる。コールバックは利用者に聞く形にしなければならない |
 | Payment Required | 今（`PaymentRequiredError` → Observation） | エージェントの中のツール。例外で止まる | モデル（払うツールを呼ぶかどうか）。払うツール自体も `PermissionPlugin` の規則にかかる | 支払いの判断はモデルなので該当しない。払うツールの確認は上の「確認」と同じ | 動く（エージェントの中だけ） | 入らない（自動では払わない） |
 | Payment Required | MRTR（サーバが支払いの承認を `input_required` で求める） | MCP サーバ | クライアント。答えるのがコールバックなので、モデルの判断を通らない | 今は答えられない（確認と同じ） | 動かない（確認と同じ） | 入りうる。コールバックが accept を返すと、モデルも利用者も通らずに支払いが進む。採るときは、ADK が問いを確認フロー（利用者かモデルの判断）に渡す形で受けることが前提になる |
 | 質問 | 今（`ask_question`） | エージェント。invocation を終える | 利用者 | 次のメッセージで答える | 動く | 該当しない |
@@ -103,7 +103,7 @@ MRTR も Tasks も MCP の標準の機能で、使うなら標準のまま使う
 今入れないのは、クライアント側の部品が標準にまだ追いついていないため:
 
 - **MRTR**: DAK のエージェント（google-adk 2.12.0）は 2026-07-28 版の接続で `InputRequiredResult` をエラーにし、旧仕様でも `json_response=True` のサーバからは問いを受けられない（上の「確かめた事実」）。
-  サーバ側（mcp SDK 2.3.0）は作れる（#327）が、今入れると DAK のエージェントからの呼び出しがエラーになる。
+  サーバ側（mcp SDK 2.3.0）は作れるが、今入れると DAK のエージェントからの呼び出しがエラーになる。
   旧仕様 + SSE なら受けられるが、コールバックは問いをセッションのイベント（`adk_request_confirmation`）にできず、答えを待つ間ツール呼び出しと HTTP の接続が開いたまま（`sse_read_timeout` まで）になるので、今の確認（`PermissionPlugin` → ADK の確認 → `/approvals`）の代わりにはならない
 - **Tasks**: mcp SDK が未実装（python-sdk #2806）で、ADK の `McpToolset` も扱わない（adk-python #6826）。単体の FastMCP 4 に移ればサーバ側は出せるが、依存（Redis を含む）と書き換えが大きいのに、DAK のエージェントからは使えない
 

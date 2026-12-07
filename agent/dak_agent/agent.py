@@ -37,6 +37,7 @@ from .harness import (
 )
 from .mcp_files import FileUploadPlugin
 from .mcp_headers import session_key_header
+from .mcp_events import make_poll_events_tool
 from .permission import DEFAULT_RULES, PermissionPlugin, load_rules
 from .skill_tools import ALL_WALLET_TOOL_NAMES, load_solana_wallet_tools
 
@@ -101,6 +102,10 @@ after_model_callback = enforcer_validator if enforcer_mode else None
 
 # --- Read-only investigation sub-agent (its tool output stays out of this session) ---
 root_agent_tools.append(make_explorer_tool(mcp_url))
+
+# --- MCP Events (experimental, off by default): the agent polls only when it calls the tool ---
+if os.getenv("MCP_EXPERIMENTAL_EVENTS") == "true":
+    root_agent_tools.append(make_poll_events_tool(mcp_url))
 
 # --- Context harness (compaction + tool-output budget + request guard) ---
 use_harness = harness_enabled()

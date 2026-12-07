@@ -1,4 +1,4 @@
-"""PBI #837 / Task #838: the image's Runtime API loop (`lambda_runtime`) against
+"""The image's Runtime API loop (`lambda_runtime`) against
 a fake Runtime API on a thread. A streamed event goes out chunk by chunk while
 the turn runs; any other event is one JSON, as `awslambdaric` sent it."""
 import json

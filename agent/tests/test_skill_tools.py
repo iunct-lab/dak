@@ -130,7 +130,7 @@ class TestApplySessionConfig(unittest.TestCase):
     """`_apply_session_config` rebuilds a session's instruction/tools from its
     `state` and applies them to the live per-invocation agent copy, never to
     the shared root instance (agent/dak_agent/adaptive_agent.py). Regression
-    coverage for the PBI #133 bug: one AdaptiveAgent instance is shared by
+    coverage for the bug where one AdaptiveAgent instance is shared by
     every session in the process."""
 
     def test_root_agent_is_never_mutated(self):

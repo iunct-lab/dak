@@ -4,7 +4,7 @@
 > アーキテクチャ図: [`architecture.drawio`](./architecture.drawio)（diagrams.net で開く / 2ページ構成）。
 > 運用手順は [`README.md`](./README.md)、目的の判断軸は [`../CHARTER.md`](../CHARTER.md)。
 >
-> **#822（2026-10-17）で定期・自動の workflow（dependency-triage / feature-sync / tech-watch / charter-review / nightly-eval / capture-golden / verify-anthropic / project-autoadd）と Dependabot をやめた。** 以下は当時の設計の記録で、判断エンジン（`maintenance/`）と DAK スキルは残り、手元の `dak-maint` で回す。
+> **2026-10-17 に定期・自動の workflow（dependency-triage / feature-sync / tech-watch / charter-review / nightly-eval / capture-golden / verify-anthropic / project-autoadd）と Dependabot をやめた。** 以下は当時の設計の記録で、判断エンジン（`maintenance/`）と DAK スキルは残り、手元の `dak-maint` で回す。
 
 ## 1. 目的とゴール（要件との対応）
 
@@ -49,7 +49,7 @@
     labels.yml              ラベル宣言同期
     （以前はここに dependabot.yml と project-autoadd / dependency-triage / feature-sync /
      tech-watch / charter-review / nightly-eval / capture-golden / verify-anthropic の各 workflow があった。
-     #822 でやめた。判断エンジンは maintenance/ に残り、手元の dak-maint で回す）
+     2026-10-17 にやめた。判断エンジンは maintenance/ に残り、手元の dak-maint で回す）
 maintenance/                Phase2: 独立 Python パッケージ（判断エンジン本体）
   src/dak_maintenance/{semver,risk,decide,changelog,llm_client,cli}.py
   tests/                    29 unit tests
@@ -63,7 +63,7 @@ tests/integration/
   test_golden_replay.py     golden を fake-LLM で再生
   tools/capture_golden.py   実LLMセッション → golden 変換
 scripts/setup/
-  （共通キットの入口 lint_backlog.sh ほか。以前の Python 版の request_issue は #822 でやめた）
+  （共通キットの入口 lint_backlog.sh ほか。以前の Python 版の request_issue は 2026-10-17 にやめた）
 ```
 
 ## 4. 判断エンジン（`maintenance/dak_maintenance`）
@@ -140,7 +140,7 @@ fake-LLM がモデル名ごとに応答をスクリプトできること（`/scr
 ## 6. GitHub Project を単一の真実に（要件1）
 
 - Project v2 のフィールドは Status（`Backlog` を含む）/Area/Kind/Priority/Phase/Story Points。DAK 固有の値（Project の URL、Area・Phase の選択肢）は root の `ops.config.json`、その意味は [issue-workflow.md](issue-workflow.md)。
-- 新 Issue の Project への追加と Status=Backlog は、以前は `project-autoadd.yml` が行っていた（#822 でやめた）。今は共通キットの入口（`scripts/setup/`）で追加する。
+- 新 Issue の Project への追加と Status=Backlog は、以前は `project-autoadd.yml` が行っていた（2026-10-17 にやめた）。今は共通キットの入口（`scripts/setup/`）で追加する。
 - すべての自動化アウトプット（auto-merge PR・レビュー要求・各種提案 Issue）が Project に集約される。
 
 ## 7. セットアップ（マージ後・コード外の手動作業）

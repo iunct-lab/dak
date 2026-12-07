@@ -38,7 +38,7 @@ LiteLLM's model map), so a llama.cpp server launched with 8K gets tight budgets
 while a 1M-token Gemini model is left mostly alone.
 
 Whether to enable ADK's ContextCacheConfig is decided in
-docs/design/prompt_cache_evaluation.md (PBI #94).
+docs/design/prompt_cache_evaluation.md.
 """
 import asyncio
 import hashlib
@@ -77,7 +77,7 @@ READ_TOOL_OUTPUT_NAME = "read_tool_output"
 # more than `compaction_warning_count` (a new session would answer better).
 STATE_COMPACTION_COUNT = "dak_compaction_count"
 STATE_RECOMMEND_NEW_SESSION = "dak_recommend_new_session"
-STATE_LAST_REQUEST_SHAPE = "dak_harness_last_request_shape"  # digests of the last request sent (#765)
+STATE_LAST_REQUEST_SHAPE = "dak_harness_last_request_shape"  # digests of the last request sent
 # Anthropic message threads (beta): {"invocation_id", "model", "message_id", "sent_count"} of the
 # thread the current invocation's tool loop runs on. Never used across turns (it expires).
 STATE_THREAD = "dak_harness_thread"
@@ -204,10 +204,10 @@ class HarnessSettings:
     compaction_warning_count: int = 3
     output_reserve_tokens: int = 4096
     # Resolved from the harness profile only; nothing applies them to the
-    # agent's tools yet (PBI #110, #81).
+    # agent's tools yet.
     tool_allowlist: Optional[Tuple[str, ...]] = None
     max_tools: Optional[int] = None
-    # Only resolved from the profile. Replaces the startup base instruction (PBI #750).
+    # Only resolved from the profile. Replaces the startup base instruction.
     instruction: Optional[str] = None
     # Run an Anthropic model's tool loop on a message thread (beta, outside ZDR). Env only.
     message_threads: bool = False
@@ -371,7 +371,7 @@ class BudgetedEventSummarizer(LlmEventSummarizer):
     write (``cache_config`` stays ``None`` even when the app enables one, so no
     cache marks are sent; pinned by ``tests/test_context_cache_interaction.py``).
     Caching a provider does on its own, without marks, is not suppressed here;
-    per-provider controls belong to #94.
+    per-provider controls belong to the prompt-cache evaluation (docs/design/prompt_cache_evaluation.md).
     """
 
     def __init__(self, llm: Any, settings: HarnessSettings, prompt_template: Optional[str] = None):
@@ -1865,7 +1865,7 @@ class ContextHarnessPlugin(BasePlugin):
     def _drop_signed_thoughts_after_change(callback_context, llm_request) -> bool:
         """Claude 5.5 answers 400 to a signed thinking block sent back in a
         request whose system, tools or earlier turns changed since the last
-        one (#765). A mode switch, a compaction, an elision or a prune changes
+        one. A mode switch, a compaction, an elision or a prune changes
         them, so drop the signed thoughts then. Other providers (Gemini) keep
         theirs: their signature is state the next call needs. Returns whether
         the earlier parts changed (the whole request's shape is what is saved,
@@ -1957,7 +1957,7 @@ class ContextHarnessPlugin(BasePlugin):
             budget = max(1, budget // 2)
             elided = fit_request_to_budget(llm_request, budget)
             if elided and _is_anthropic_model(getattr(llm_request, "model", None)):
-                drop_signed_thoughts(llm_request)  # the elision changed earlier turns (#765)
+                drop_signed_thoughts(llm_request)  # the elision changed earlier turns
             logger.warning(
                 "Context harness: model rejected the request for size; retry %d/%d on %d tokens "
                 "(%d part(s) elided): %s", attempt, settings.model_error_retry_attempts, budget, elided, error)
