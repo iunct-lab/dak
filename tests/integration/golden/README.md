@@ -29,4 +29,4 @@
 
 1. 実LLMスタックを起動（`scripts/smoke_local_llm.sh --keep`）。
 2. `uv run python tools/capture_golden.py --name my_case --prompt "..."` で新規 golden を出力。
-3. 生成された JSON を確認し、PR として提案（`capture-golden` ワークフローは #822 でやめた。手元で回す）。
+3. 生成された JSON を確認し、PR として提案（`capture-golden` ワークフローは 2026-10-17 にやめた。手元で回す）。

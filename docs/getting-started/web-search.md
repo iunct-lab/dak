@@ -42,7 +42,7 @@ permissions:
 
 ## 接続方式とその理由
 
-Tavily の公式のリモート MCP に HTTP でつなぐ。tavily-mcp を git submodule にしたり、DAK のイメージに同梱したりはしない（PBI #330）。
+Tavily の公式のリモート MCP に HTTP でつなぐ。tavily-mcp を git submodule にしたり、DAK のイメージに同梱したりはしない。
 
 - DAK に Tavily のコードを取り込まないので、再配布のライセンス上の義務が生じない
 - 公式の `Dockerfile` は `node build/index.js`（stdio）で起動する。DAK のエージェントは HTTP（streamable HTTP / SSE）の MCP にしかつながらないので、自前で動かすには stdio を HTTP に変える中継と Node のコンテナが別に要る

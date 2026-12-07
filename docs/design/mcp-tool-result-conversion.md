@@ -1,14 +1,14 @@
 # MCP のツール結果: litellm の共通変換を取り込むか
 
-PBI #671（要望 #657）。litellm の「MCP のツール結果の互換を考えた共通変換」（PR #43089、v1.105.0）を、
+litellm の「MCP のツール結果の互換を考えた共通変換」（PR #43089、v1.105.0）を、
 DAK がモデルに渡すツール結果に通すべきかを記録する。
 
 ## 結論
 
-**C（取り込まない）に決めた**（#671）。実装の PBI は起こさない。
+**C（取り込まない）に決めた**。実装の PBI は起こさない。
 
 - 共通変換は「MCP の結果 → MCP の結果」の変換で、litellm の proxy が MCP の版（wire の規則）に合わせて下流のクライアントに返す形を揃えるもの。モデル向けの Observation の形を整える変換ではない
-- DAK の MCP の結果の経路からは呼ばれない。依存は既に 1.105.1 だが（#925）、DAK がモデルに渡す中身は変わっていない
+- DAK の MCP の結果の経路からは呼ばれない。依存は既に 1.105.1 だが、DAK がモデルに渡す中身は変わっていない
 - DAK の経路に通しても、テキスト・テキスト + 構造化・`isError` の 3 種で中身もトークン数も同じ（恒等）
 - 関数は `litellm.proxy._experimental` の内部で、DAK から呼ぶと他コンポーネントの内部実装に依存する（CLAUDE.md の規約）
 
@@ -57,7 +57,7 @@ ADK と litellm の行は `agent/.venv/lib/python3.12/site-packages/` からの�
 
 ## 変換の前後
 
-テスト: `agent/tests/test_mcp_result_conversion_probe.py`（#674、PR #964）。1.105.0 の出力は
+テスト: `agent/tests/test_mcp_result_conversion_probe.py`。1.105.0 の出力は
 `agent/tests/fixtures/litellm_1_105_mcp_result_conversion.json`（一時の環境で `to_call_tool_result` を `LEGACY` / `MODERN` の両方で呼んだ）。
 変換の前後の結果を、上の 3 と 6 の関数に通して tool メッセージの `content` を比べる（2 の `resultType` を落とす処理は手で写した。5 のハーネスの省略は通していない。省略は 200 字を超えた古い結果を印に置き換えるだけで、前後で同じに効く）。トークン数は `dak_agent.harness.estimate_tokens`。
 
@@ -74,12 +74,12 @@ ADK と litellm の行は `agent/.venv/lib/python3.12/site-packages/` からの�
 | 案 | DAK の経路に効くか | 他コンポーネント・外部ライブラリの内部実装に依存するか | 暗黙の副作用を足すか | 変える場所 | 小型ローカルモデルでの確認に要るもの |
 |---|---|---|---|---|---|
 | A: DAK 側で変換する（ADK の `after_tool_callback` かプラグインで `to_call_tool_result` を呼ぶ） | 効くが、3 種では恒等。変わるのは `structuredContent` が dict でない結果だけで、テキストが増える | する（`litellm.proxy._experimental` の内部。litellm の版ごとに場所・引数が変わりうる） | 足す（ツール結果の書き換えが、利用者もモデルも知らないうちに入る。`dict` を `CallToolResult` に戻す往復も要る） | `agent/dak_agent/` に新しいプラグインかコールバック、`agent/agent_config.yaml` か `agent.py` の配線 | 変換の前後で同じ評価（`docs/eval/` の実 LLM スモーク）を回す。3 種では中身が同じなので差は出ない見込み |
-| B: 依存を上げるだけ | 効かない（既に 1.105.1。上の経路からは呼ばれない） | しない | 足さない | 無し（#925 で済んでいる） | 無し |
-| C: 取り込まない | — | しない | 足さない | 無し（この文書と #674 のテストだけ） | 無し |
+| B: 依存を上げるだけ | 効かない（既に 1.105.1。上の経路からは呼ばれない） | しない | 足さない | 無し（済んでいる） | 無し |
+| C: 取り込まない | — | しない | 足さない | 無し（この文書とテストだけ） | 無し |
 
 **推奨: C**。共通変換は litellm の proxy が下流の MCP クライアントに返す形を MCP の版に合わせるためのもので、
 モデルに渡す Observation を整えるものではない。DAK の経路に通しても 3 種とも中身が変わらず、
 変わる唯一の場合も小型モデルに有利な方向（短くする）ではない。それでいて A は proxy の内部の関数に依存し、
 ツール結果を黙って書き換える層を足す。小型モデル向けにツール結果を整えたいなら、
 litellm の変換ではなく DAK のハーネス（`agent/dak_agent/harness.py`）の側で、何をどう縮めるかを別の要望として決める方が筋がよい
-（例: テキストと `structuredContent` の重複）。B は既に済んでおり、効かないことを #674 のテストで確かめた。
+（例: テキストと `structuredContent` の重複）。B は既に済んでおり、効かないことをテストで確かめた。

@@ -1,4 +1,4 @@
-"""PBI #91: compare ADK's ReflectAndRetryToolPlugin with DAK's own handling of tool failures.
+"""Compare ADK's ReflectAndRetryToolPlugin with DAK's own handling of tool failures.
 
 A scripted model plays the worst small model: it repeats the same failing call
 (up to MAX_CALLS) whatever the observation says, and stops only on a success
@@ -11,7 +11,7 @@ turns an exception into an ``{"error": ...}`` observation):
 - ``reflect_no_throw``: the same with throw_exception_if_retry_exceeded=False
 
 Scenarios: ``always_fails`` (the tool never succeeds) and ``transient`` (it
-fails 3 times, then succeeds). The numbers are recorded in #218 and
+fails 3 times, then succeeds). The numbers are recorded in
 docs/design/reflect_retry_plugin.md.
 """
 from unittest.mock import MagicMock

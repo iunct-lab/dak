@@ -121,7 +121,7 @@ def build_reply_function_response(
 
     `unanswered`: (id, status) of the other pending confirmations from the
     same turn. ADK reads only the last user message, so they would be dropped
-    without the model ever hearing of them (#406); each is rejected here with
+    without the model ever hearing of them; each is rejected here with
     UNANSWERED_REASON, or answered timed_out if it had expired."""
     parts = [_confirmation_answer(fc_id, mode, reason)]
     for other_id, status in unanswered:

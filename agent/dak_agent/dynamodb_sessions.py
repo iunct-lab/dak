@@ -1,6 +1,6 @@
 """ADK session service that keeps sessions in DynamoDB, so a Lambda deployment
 can continue a conversation (history, state, pending approvals and questions)
-across turns. PBI #721 / Task #720.
+across turns.
 
 Single table with a string `pk` / `sk` and a TTL attribute `expires_at`:
 

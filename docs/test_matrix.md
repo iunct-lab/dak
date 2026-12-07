@@ -90,6 +90,12 @@ service (`environment`, `depends_on` in the map form, `volumes`) go into one new
 - `agent-mcp-files`: a file attached to the turn is in no model request (one line with its id, name, type and size is); when the model names the id to `save_uploaded_file` and the call is approved, the same bytes are in the server's workspace. An id that is not an attachment is answered with an error observation and nothing is written.
 - The default `agent` (its `mcp-server` does not advertise the extension) and `agent-legacy-mcp-files` (the pre-2026 MCP session): the attachment is in the model request, as before.
 
+### 7. MCP Events extension
+**Configuration** (`compose/test/mcp-events.yml`): `mcp-server-events` (`MCP_EXPERIMENTAL_EVENTS=true`, host port 8094) and `agent-mcp-events` (host port 8024, `MCP_EXPERIMENTAL_EVENTS=true`, model `openai/fake-mcp-events`) on it. Both run the images of the default `mcp-server` and `agent`.
+
+**Expected Behavior** (`tests/integration/test_mcp_events.py`, read from the agent's `poll_events` function responses):
+- The first `poll_events` only starts watching (`started: true`, no events). After another client writes a file through the 2026-07-28 `tools/call write_file` on `mcp-server-events`, the next `poll_events` of the same session returns that file's path.
+
 ## Browser Verification Plan (Manual/Agentic)
 
 The following scenarios must be verified via the BFF web UI (`http://localhost:8002`) to ensure the user experience is correct.

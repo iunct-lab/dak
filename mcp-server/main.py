@@ -2,20 +2,26 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import datetime
 import io
+import json
 import logging
 import os
 import posixpath
 import re
+import stat
 import subprocess
 import glob
 import tarfile
 import tempfile
+import time
 from typing import Annotated, Any
 from mcp.server.context import CallNext, HandlerResult, ServerMiddleware, ServerRequestContext
-from mcp.server.extension import Extension
+from mcp.server.extension import Extension, MethodBinding
 from mcp.server.mcpserver import AcceptedElicitation, Context, Elicit, ElicitationResult, MCPServer, Resolve
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.shared.exceptions import MCPError
+from mcp_types import INVALID_PARAMS, RequestParams
 from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE, TransportSecuritySettings
 from pydantic import BaseModel, Field, ValidationError, WithJsonSchema
 from starlette.applications import Starlette
@@ -714,6 +720,117 @@ class FilesExtension(Extension):
         return {"maxInlineBytes": self._max_inline_bytes}
 
 
+EVENTS_EXTENSION = "io.modelcontextprotocol/events"
+FILE_CHANGED = "workspace.file_changed"
+NOT_FOUND = -32023  # SEP-3415 NotFound (provisional code)
+EVENTS_POLL_MS = 5000
+EVENTS_DEFAULT_MAX = 100
+# The first poll's cursor starts this far before now: the kernel stamps mtime from a coarse clock
+# that can lag time.time_ns(), so a file written just after the first poll is still reported.
+EVENTS_START_SLACK_NS = 1_000_000_000
+
+
+class EventsListParams(RequestParams):
+    cursor: str | None = None
+
+
+class EventsPollParams(RequestParams):
+    name: str
+    arguments: dict[str, Any] | None = None
+    cursor: str | None = None
+    maxAgeMs: int | None = None
+    maxEvents: int | None = None
+
+
+def _encode_cursor(mtime_ns: int, path: str) -> str:
+    return base64.urlsafe_b64encode(json.dumps([mtime_ns, path]).encode()).decode()
+
+
+def _decode_cursor(cursor: str) -> tuple[int, str]:
+    try:
+        mtime_ns, path = json.loads(base64.urlsafe_b64decode(cursor.encode()))
+        if type(mtime_ns) is not int or not isinstance(path, str):
+            raise ValueError
+        return mtime_ns, path
+    except (ValueError, binascii.Error):
+        raise MCPError(INVALID_PARAMS, "cursor is not one this server issued") from None
+
+
+def _changed_files(root: str, after: tuple[int, str], limit: int) -> tuple[list[tuple[int, str]], bool]:
+    """Regular files under root whose (mtime_ns, relative path) is after `after`, oldest first, at most `limit`."""
+    found = []
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            full = os.path.join(dirpath, name)
+            try:
+                st = os.lstat(full)
+            except OSError:
+                continue
+            key = (st.st_mtime_ns, os.path.relpath(full, root))
+            if stat.S_ISREG(st.st_mode) and key > after:
+                found.append(key)
+    found.sort()
+    return found[:limit], len(found) > limit
+
+
+class _RequestOnly:
+    """Shaped like the tool Context for `_session`: only the HTTP request (and with it X-DAK-Session-Key) is used."""
+    def __init__(self, request):
+        self.request_context = self
+        self.request = request
+
+
+class WorkspaceEventsExtension(Extension):
+    """SEP-3415 Events, poll only: `workspace.file_changed` (a file created or updated in the session workspace).
+
+    Stateless: the cursor is (mtime_ns, relative path), so a poll needs no memory of an earlier one.
+    A deletion leaves nothing to compare, so it is not reported."""
+    identifier = EVENTS_EXTENSION
+
+    def methods(self) -> list[MethodBinding]:
+        return [MethodBinding("events/list", EventsListParams, self._list),
+                MethodBinding("events/poll", EventsPollParams, self._poll)]
+
+    async def _list(self, ctx, params: EventsListParams) -> dict:
+        if _sandbox.mode == "docker":
+            return {"events": []}  # the workspace is inside the session container, not on this server
+        return {"events": [{
+            "name": FILE_CHANGED,
+            "description": "A file in the session workspace was created or updated (deletions are not reported)",
+            "delivery": ["poll"],
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+            "payloadSchema": {
+                "type": "object",
+                "properties": {"path": {"type": "string", "description": "relative to the workspace"},
+                               "mtime": {"type": "number", "description": "modification time, seconds since the epoch"}},
+                "required": ["path", "mtime"],
+            },
+        }]}
+
+    async def _poll(self, ctx, params: EventsPollParams) -> dict:
+        if params.name != FILE_CHANGED or _sandbox.mode == "docker":
+            raise MCPError(NOT_FOUND, "no such event type", {"kind": "event"})
+        if params.arguments:
+            raise MCPError(INVALID_PARAMS, f"{FILE_CHANGED} takes no arguments")
+        if params.maxEvents is not None and params.maxEvents < 1:
+            raise MCPError(INVALID_PARAMS, "maxEvents must be at least 1")
+        if params.cursor is None:  # start from now: no events, a cursor for later polls
+            return {"events": [], "cursor": _encode_cursor(time.time_ns() - EVENTS_START_SLACK_NS, ""), "truncated": False,
+                    "hasMore": False, "nextPollMs": EVENTS_POLL_MS}
+        after = _decode_cursor(params.cursor)
+        limit = min(params.maxEvents or EVENTS_DEFAULT_MAX, MAX_LIST_ENTRIES)
+        # The caller's own workspace only: the same resolution the file tools use.
+        root = _session_path(_RequestOnly(ctx.request), ".")
+        found, has_more = await asyncio.to_thread(_changed_files, root, after, limit)
+        events = [{"eventId": _encode_cursor(m, p), "name": FILE_CHANGED,
+                   "timestamp": datetime.datetime.fromtimestamp(m / 1e9, datetime.timezone.utc)
+                   .isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                   "data": {"path": p, "mtime": m / 1e9}} for m, p in found]
+        cursor = _encode_cursor(*found[-1]) if found else params.cursor
+        return {"events": events, "cursor": cursor, "truncated": False, "hasMore": has_more,
+                "nextPollMs": EVENTS_POLL_MS}
+
+
 class FileInput(BaseModel):
     """The draft's FileInput. `data` is the base64 of the file's bytes (inline transfer)."""
     id: str = Field(min_length=1, max_length=128)
@@ -829,8 +946,10 @@ async def lifespan(app: Starlette, server: MCPServer):
 def create_app() -> Starlette:
     """A new MCPServer with the tools, mounted on a Starlette app. Two apps share no MCP state."""
     max_inline, max_size = _files_limits()
-    server = MCPServer("dak-agent-mcp", middleware=[ToolCallLogMiddleware()],
-                       extensions=[FilesExtension(max_inline)] if max_inline else [])
+    extensions: list[Extension] = [FilesExtension(max_inline)] if max_inline else []
+    if os.getenv("MCP_EXPERIMENTAL_EVENTS") == "true":
+        extensions.append(WorkspaceEventsExtension())
+    server = MCPServer("dak-agent-mcp", middleware=[ToolCallLogMiddleware()], extensions=extensions)
     for fn in _TOOLS:
         server.add_tool(fn)
     if os.getenv("MCP_EXPERIMENTAL_MRTR") == "true":

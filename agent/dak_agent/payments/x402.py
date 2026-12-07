@@ -1,7 +1,7 @@
 """x402（HTTP 402 の支払い要求）。
 
 402 応答を「支払いが要る」Observation にし、明示的に承認されたときだけ Solana devnet の `exact` の
-支払いに署名して再試行する（署名は SDK `x402[svm]` の方式の実装。PBI #416）。
+支払いに署名して再試行する（署名は SDK `x402[svm]` の方式の実装）。
 402 を見て自動で払うことはしない（設計原則 1: System ENABLES, Agent DECIDES）。
 
 仕様: https://github.com/coinbase/x402 の specs/x402-specification-v2.md と
@@ -24,7 +24,7 @@ from x402.schemas import PaymentRequirements
 PAYMENT_REQUIRED_HEADER = "PAYMENT-REQUIRED"
 PAYMENT_SIGNATURE_HEADER = "PAYMENT-SIGNATURE"
 
-# 払えるネットワークはこの 1 つだけ（PBI #306 の決定 2）
+# 払えるネットワークはこの 1 つだけ
 SOLANA_DEVNET = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"
 
 

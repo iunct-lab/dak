@@ -82,7 +82,7 @@ def apply_patches() -> None:
 
 
 def log_mcp_negotiation(session) -> None:
-    """Log what an MCP connection negotiated, as one INFO line (#672).
+    """Log what an MCP connection negotiated, as one INFO line.
 
     Reads only the session's public `protocol_version`, `server_info` and
     `server_capabilities`, so no header, URL or credential reaches the log."""

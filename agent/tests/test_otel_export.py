@@ -1,4 +1,4 @@
-"""#702: spans reach the OTLP endpoint set with OTEL_EXPORTER_OTLP_ENDPOINT, with or without LangFuse.
+"""Spans reach the OTLP endpoint set with OTEL_EXPORTER_OTLP_ENDPOINT, with or without LangFuse.
 
 Each case runs ``setup_telemetry()`` in a subprocess (the global TracerProvider can be set
 once per process) against small OTLP/HTTP sinks that run in this test.

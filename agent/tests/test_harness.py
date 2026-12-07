@@ -301,7 +301,7 @@ class TestBudgetedEventSummarizer:
 
 
 def test_build_reset_compaction_covers_full_range():
-    """PBI #114 AC2: the reset covers every given event and keeps only the
+    """The reset covers every given event and keeps only the
     original request and the handoff."""
     events = [_event("user", text="ログを読んで", ts=1.5), _event("dak_agent", text="読んだ", ts=4.0)]
 
@@ -1154,7 +1154,7 @@ class TestRequestBudgetGuard:
                 if p.text and not p.thought and p.text.endswith("earlier tool calls omitted]")]
 
     def test_a_call_turn_with_text_is_folded_as_a_pair(self):
-        """Post-audit of #1114: a model that says something and calls a tool in
+        """Regression: a model that says something and calls a tool in
         the same turn (Claude) left nothing to fold, so the loop went out over budget."""
         contents = self._loop(10)
         for i in range(1, len(contents), 2):
@@ -1190,7 +1190,7 @@ class TestRequestBudgetGuard:
         assert kept_step.parts[0].text == "plan" and kept_step.parts[1].function_call.id == "c2"
 
     def test_refolding_keeps_a_single_marker(self):
-        """Post-audit of #1114: the size retry folds the same request again, and
+        """Regression: the size retry folds the same request again, and
         the second fold added a second marker part beside the first."""
         request = LlmRequest(contents=self._loop(12))
 
@@ -1263,7 +1263,7 @@ class TestRequestBudgetGuard:
             assert HarnessSettings.from_env("openai/llamacpp").tail_reserve_tokens == 4096
 
     def test_tail_keep_count_extends_to_the_nearest_user_boundary(self):
-        """PBI #103 AC1: the budget ends inside turn 2 (at its answer), so the
+        """The budget ends inside turn 2 (at its answer), so the
         tail is widened back to turn 2's question; a turn is not cut in the middle."""
         contents = _turns(3, size=400)  # 12 contents, ~100 tokens per tool result
         assert harness._tail_keep_count(contents, budget_tokens=150, limit_tokens=10_000) == 8
@@ -1350,7 +1350,7 @@ def _cleared(response):
 
 
 class TestPruneOldToolResults:
-    """PBI #102 AC2: old tool results are cleared without a summary, the recent
+    """Old tool results are cleared without a summary, the recent
     user turns and call/response pairing are kept, and the output stays
     readable through read_tool_output."""
 
@@ -1542,7 +1542,7 @@ class TestPruneOldToolResults:
 
 
 class TestCompactionCount:
-    """PBI #103 AC3: how many times the session was compacted, and whether to
+    """How many times the session was compacted, and whether to
     recommend a new session, are in state."""
 
     def _context(self, compactions: int, state=None):
@@ -1599,7 +1599,7 @@ class TestCompactionCount:
 
 
 class TestGetContextRemainingTool:
-    """PBI #113: the model can see its estimated usage, the window, the
+    """The model can see its estimated usage, the window, the
     compaction count and the two thresholds (auto-compaction vs hard limit),
     with the output reserve taken out of what is left."""
 
@@ -1703,7 +1703,7 @@ class TestGetContextRemainingTool:
 
 
 class TestNewContextTool:
-    """PBI #113 AC1: an explicit reset keeps only the original request and the
+    """An explicit reset keeps only the original request and the
     handoff, through ADK's compaction event."""
 
     def _context(self, state):
@@ -1747,7 +1747,7 @@ class TestNewContextTool:
 
 
 class TestPerCallHarnessSettings:
-    """PBI #138 AC3: the request budget follows the model chosen per call
+    """The request budget follows the model chosen per call
     (`dak:model`); the default model keeps the startup settings."""
 
     DEFAULT = "openai/llamacpp"
@@ -1822,7 +1822,7 @@ class TestEnsureUserQuery:
 
 
 class TestOnModelErrorCallback:
-    """PBI #88: a model call rejected for size is retried a bounded number of
+    """A model call rejected for size is retried a bounded number of
     times with a tighter budget, then fails with an explanation instead of
     raising."""
 
@@ -1885,7 +1885,7 @@ class TestOnModelErrorCallback:
 
     @pytest.mark.asyncio
     async def test_retry_after_a_fold_keeps_a_single_marker(self):
-        """Post-audit of #1114: the request `before_model_callback` folded is
+        """Regression: the request `before_model_callback` folded is
         folded again by the size retry; the count stays in one marker part."""
         contents = TestRequestBudgetGuard._loop(40, call_args={"path": "p" * 400})
         request = LlmRequest(contents=contents)
@@ -1910,7 +1910,7 @@ class TestOnModelErrorCallback:
 
     @pytest.mark.asyncio
     async def test_retries_count_against_the_turn_limit(self):
-        """PBI #134: a retry is a model call of the turn. With 1 of 2 calls
+        """A retry is a model call of the turn. With 1 of 2 calls
         made, one retry is made; the next is not, and the turn ends with the
         structured reason."""
         import time
@@ -2194,7 +2194,7 @@ async def test_harness_keeps_every_request_inside_the_window():
 
 @pytest.mark.asyncio
 async def test_second_compaction_carries_forward_the_first_summary():
-    """PBI #103 AC1: the second compaction summarises the first summary along
+    """The second compaction summarises the first summary along
     with the newer events (ADK seeds it with the previous compacted content),
     so the rolling summary is updated rather than started over."""
     llm, _, final_text, error, _ = await _run(use_harness=True, tool_calls=12)
@@ -2209,7 +2209,7 @@ async def test_second_compaction_carries_forward_the_first_summary():
 
 @pytest.mark.asyncio
 async def test_compaction_count_is_recorded_in_state():
-    """PBI #103 AC3: after two compactions in a real run, state has the count."""
+    """After two compactions in a real run, state has the count."""
     llm, session, final_text, error, _ = await _run(use_harness=True, tool_calls=12)
 
     assert error is None
@@ -2221,7 +2221,7 @@ async def test_compaction_count_is_recorded_in_state():
 
 @pytest.mark.asyncio
 async def test_prune_alone_completes_the_task_with_zero_compactions():
-    """PBI #102 AC1: four turns of one big tool result each. Without pruning the
+    """Four turns of one big tool result each. Without pruning the
     third turn crosses the compaction threshold; with it, the results of the
     turns before the last two are cleared and no summary is ever made."""
     llm, _, final_text, error, _ = await _run(use_harness=True, tool_calls=1, turns=4)
@@ -2240,7 +2240,7 @@ async def test_prune_alone_completes_the_task_with_zero_compactions():
 
 @pytest.mark.asyncio
 async def test_prune_then_compaction_when_pruning_alone_is_not_enough():
-    """PBI #102 AC1: the third turn calls the tool three times. Pruning clears
+    """The third turn calls the tool three times. Pruning clears
     the first turn's result, but the current and previous turns are protected
     and still cross the threshold, so compaction runs as well."""
     llm, _, final_text, error, _ = await _run(use_harness=True, tool_calls=[1, 1, 3], turns=3)
@@ -2257,7 +2257,7 @@ async def test_adk_summarizer_overflows_on_a_reasoning_model():
     """Reproduces the 2026-09-14 wedge: thoughts are not in the model prompt, but
     ADK's summarizer renders them verbatim, so the *compaction* request overflows.
     ADK 2.12 no longer lets that failure kill the run (compaction errors are logged), but the
-    overflowing summary request is still sent and no summary is made (#767)."""
+    overflowing summary request is still sent and no summary is made."""
     llm, _, final_text, error, _ = await _run(use_harness=True, thoughts=True, adk_summarizer=True)
     assert max(llm.summary_tokens) > WINDOW
     assert max(llm.request_tokens) <= WINDOW  # the request guard did its job
@@ -2277,7 +2277,7 @@ async def test_budgeted_summarizer_keeps_compaction_inside_the_window():
 
 @pytest.mark.asyncio
 async def test_plan_survives_compaction():
-    """PBI #87: the plan recorded before compaction is still in the model's
+    """The plan recorded before compaction is still in the model's
     request after the history was summarised (it lives in state, and the
     instruction is rebuilt from state every turn)."""
     with patch("dak_agent.remote_tools.discover_remote_tools", AsyncMock(return_value={})):
@@ -2313,7 +2313,7 @@ async def test_plan_state_is_not_lost_by_compaction_summary():
 
 @pytest.mark.asyncio
 async def test_tool_loop_stops_at_step_limit_without_raising():
-    """PBI #99: a model that never stops calling a tool is stopped by the step
+    """A model that never stops calling a tool is stopped by the step
     limit with an observation, across repeated compactions, without an exception."""
     limit = HarnessSettings(context_window=WINDOW).max_invocation_tool_calls
     llm, session, final_text, error, _ = await _run(use_harness=True, tool_calls=limit + 3)
@@ -2329,7 +2329,7 @@ async def test_tool_loop_stops_at_step_limit_without_raising():
 
 @pytest.mark.asyncio
 async def test_reset_compaction_lets_the_scripted_task_complete_from_handoff_alone():
-    """PBI #114 AC2: the task is reset halfway (pages read, summary not
+    """The task is reset halfway (pages read, summary not
     written). The next turn's request is made of the original request and the
     handoff only (no earlier tool results), and the task completes only because
     the handoff carries the remaining step."""
@@ -2385,7 +2385,7 @@ async def test_reset_compaction_lets_the_scripted_task_complete_from_handoff_alo
 
 @pytest.mark.asyncio
 async def test_new_context_tool_call_lets_the_scripted_task_continue_from_handoff():
-    """PBI #113 AC1: the model itself resets at a milestone (write_handoff,
+    """The model itself resets at a milestone (write_handoff,
     then new_context). The requests after that carry the original request and
     the handoff instead of the tool results, stay small, and the task finishes
     from the handoff's next step, in this turn and the next."""
@@ -2494,7 +2494,7 @@ async def _run_turns(overflows: int, messages: list[str]):
 
 @pytest.mark.asyncio
 async def test_an_injected_overflow_is_recovered_and_the_session_continues():
-    """PBI #88 AC1/AC2: one overflow is absorbed by a retry; the next user turn
+    """One overflow is absorbed by a retry; the next user turn
     in the same session runs normally."""
     llm, finals = await _run_turns(overflows=1, messages=["最初の質問", "次の質問"])
 
@@ -2505,7 +2505,7 @@ async def test_an_injected_overflow_is_recovered_and_the_session_continues():
 
 @pytest.mark.asyncio
 async def test_a_persistent_overflow_fails_with_an_explanation_and_the_session_continues():
-    """PBI #88 AC1/AC2: when every retry overflows, the turn ends with an
+    """When every retry overflows, the turn ends with an
     explanation instead of an exception, and the next turn still works."""
     retries = HarnessSettings(context_window=WINDOW).model_error_retry_attempts
     llm, finals = await _run_turns(overflows=1 + retries, messages=["最初の質問", "次の質問"])
@@ -2582,7 +2582,7 @@ async def test_tool_error_after_a_rewrite_takes_the_usual_error_path(monkeypatch
 
 
 class TestSignedThoughtsAfterPrefixChange:
-    """PBI #765: Claude 5.5 answers 400 to a signed thinking block sent back in
+    """Claude 5.5 answers 400 to a signed thinking block sent back in
     a request whose system, tools or earlier turns changed since the last one."""
 
     def _request(self, model, system="sys", extra_user_turns=0):

@@ -90,7 +90,7 @@ def test_build_reply_reject_carries_reason():
 
 def test_build_reply_answers_the_unanswered_confirmations_of_the_turn():
     """ADK reads only the last user message: the other confirmations from the
-    same turn get a rejection (or timed_out) in it too (#406)."""
+    same turn get a rejection (or timed_out) in it too."""
     message = build_reply_function_response("adk-1", "once", unanswered=[("adk-2", "pending"), ("adk-3", "timed_out")])
     answers = {p["functionResponse"]["id"]: p["functionResponse"]["response"] for p in message["parts"]}
     assert answers == {

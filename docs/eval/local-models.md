@@ -1,4 +1,4 @@
-# 小型ローカル LLM の比較（#690）
+# 小型ローカル LLM の比較
 
 既定の `llama3.1:8b` と、tech-watch が挙げた候補を、同じ実LLMスモーク（`tests/integration/test_smoke_real_llm.py`）で比べた記録。
 **測れたのは `qwen3:14b` の 2 回だけ**で、`gemma4:e4b`・`gemma4:12b` は測っていない。既定を替える根拠にはまだ足りない。
@@ -10,11 +10,11 @@
 | `qwen3:14b` | 9.3GB | tools / thinking | 2 回（予定は 3 回） |
 | `gemma4:e4b` | 6.6GB | — | 測っていない |
 | `gemma4:12b` | 8.0GB | tools / thinking | 測っていない |
-| `mistral-small3.1:24b`, `gemma4:26b` | 15GB 以上 | — | 外した（無料ランナーの 16GB RAM に載らない。#684） |
+| `mistral-small3.1:24b`, `gemma4:26b` | 15GB 以上 | — | 外した（無料ランナーの 16GB RAM に載らない） |
 
 出典: <https://ollama.com/library/qwen3/tags>、<https://ollama.com/library/gemma4/tags>、<https://ollama.com/library/mistral-small3.1/tags>（確認日 2026-10-13）。
 
-`gemma4` の 2 つを測っていない理由: 比較は `nightly-eval.yml` の手動実行で回す計画だったが、#822 でこの workflow をやめた。残りは回せていない。
+`gemma4` の 2 つを測っていない理由: 比較は `nightly-eval.yml` の手動実行で回す計画だったが、2026-10-17 にこの workflow をやめた。残りは回せていない。
 
 ## 測り方
 

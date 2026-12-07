@@ -159,7 +159,7 @@ def test_reading_inside_the_workspace_is_still_allowed(tool, path):
     assert evaluate(DEFAULT_RULES, "default", tool, {"path": path}) == "allow"
 
 
-# --- PermissionPlugin through ADK's Runner (#177) ---
+# --- PermissionPlugin through ADK's Runner ---
 
 DEFAULT_URL = "http://mcp-server:8000/mcp"
 
@@ -313,7 +313,7 @@ def test_tool_source(monkeypatch):
     monkeypatch.setenv("DAK_ALLOWED_MCP_URLS", "http://caller:9000/mcp")
     tool = mcp_tool("write_file", "http://caller:9000/mcp")
     Harness(tool, {"name": "write_file", "args": {"path": "a"}}).say("write")
-    assert tool.calls == [{"path": "a"}]  # the caller's tools run without confirmation (#136)
+    assert tool.calls == [{"path": "a"}]  # the caller's tools run without confirmation
 
 
 def test_config_rules_override_defaults(tmp_path):
@@ -337,7 +337,7 @@ def test_malformed_config_rule_stops_startup(entry):
         load_rules([entry])
 
 
-# --- Always approvals and the Ulysses Pact (#178) ---
+# --- Always approvals and the Ulysses Pact ---
 
 def test_evaluate_does_not_mutate_state():
     state = {}
@@ -404,7 +404,7 @@ def test_always_rule_does_not_bypass_active_plan():
     assert "plan" in denied["reason"]
 
 
-# --- switch_mode goes through the same judgement (#410) ---
+# --- switch_mode goes through the same judgement ---
 
 def _switch_mode_run(rules, confirm=None, plugins=()):
     """The model calls switch_mode once; returns (harness, events, final state)."""
@@ -467,7 +467,7 @@ def test_switch_mode_is_applied_even_when_a_plugin_replaces_its_result():
     assert state.get(STATE_MODE_INSTRUCTION) == "Switched instruction."
 
 
-# --- Two confirmations in one turn, one answered (#406) ---
+# --- Two confirmations in one turn, one answered ---
 
 class TwoCallsLlm(BaseLlm):
     """Calls run_command twice in one response, then answers with text."""

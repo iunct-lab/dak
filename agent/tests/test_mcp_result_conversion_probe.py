@@ -1,4 +1,4 @@
-"""Spike #674: what litellm 1.105.0's shared MCP result conversion (PR #43089) changes in what DAK's model sees.
+"""Spike: what litellm 1.105.0's shared MCP result conversion (PR #43089) changes in what DAK's model sees.
 
 DAK's MCP results never reach litellm's MCP handling: ADK's ``McpTool`` dumps the ``CallToolResult`` with
 ``_dump_mcp_model`` and ``LiteLlm`` JSON-encodes that dict as a ``tool`` message (``_content_to_message_param``).

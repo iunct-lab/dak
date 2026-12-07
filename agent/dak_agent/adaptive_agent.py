@@ -1012,7 +1012,7 @@ class AdaptiveAgent(LlmAgent):
         """Switch modes for a `switch_mode` call. Called by the tool itself
         while it runs, so only a call the permission plugin let through
         (allowed, or approved) switches, whatever the after-tool callbacks do
-        with its result (#410)."""
+        with its result."""
         self._mode_manager.request_switch(tool_context.state, reason=reason, new_focus=new_focus)
         if not self._disable_mode_switching and self._mode_manager.should_switch(tool_context.state):
             await self._perform_mode_switch(tool_context)

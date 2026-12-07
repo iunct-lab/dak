@@ -1,13 +1,13 @@
 # 依存のライセンスの方針
 
 DAK 自体は Apache-2.0（`LICENSE`）。この文書は、5 つのコンポーネント（`agent`, `mcp-server`, `bff`, `cli`, `maintenance`）の
-**実行時の依存**（dev を除く）のライセンスを、どう取り、どう判定し、何を許容するかを書く（PBI #344）。網羅の主張はしない: 次の対象外（OS パッケージ、統合テストと dev の依存、任意の npm、コンテナの部品、同梱するファイル）は検査していない。
+**実行時の依存**（dev を除く）のライセンスを、どう取り、どう判定し、何を許容するかを書く。網羅の主張はしない: 次の対象外（OS パッケージ、統合テストと dev の依存、任意の npm、コンテナの部品、同梱するファイル）は検査していない。
 
 - 対象外: コンテナイメージの OS パッケージ、`tests/integration/` の依存、各コンポーネントの dev の依存、`bff` が同梱する htmx（BSD-2-Clause。出典と全文は `NOTICE` と `bff/static/htmx.LICENSE`）
 - ライセンスの法的な解釈（弱いコピーレフトを認めるかなど）は利用者が決める。仕組みは決めた方針を機械的に当てはめるだけ
 
-> **状態**: 方針は決まっている（下の「決定」。PBI #344）。
-> `maintenance/license-policy.toml`（#346）はこの決定を写したもの。
+> **状態**: 方針は決まっている（下の「決定」）。
+> `maintenance/license-policy.toml`はこの決定を写したもの。
 
 ## 取り方
 
@@ -49,7 +49,7 @@ uvx pip-licenses==5.5.5 --python .venv/bin/python --with-system --from=all --for
 
 Python の版でだけ入る依存も同じく環境に見えない。そのうち `click` 8.1.8（cli、`python_full_version < '3.10'`）は PyPI の欄が分類子 `BSD License` だけで、wheel の `LICENSE.txt` を読んで `BSD-3-Clause` と確かめた（2026-10-07）。
 
-CI（Linux）の環境の一覧だけではこの 3 件が見えないので、`uv export --frozen --no-dev` の一覧と環境の一覧を突き合わせ、環境に無い依存は PyPI の JSON（`https://pypi.org/pypi/<名前>/<版>/json`）のライセンス欄で判定する（下の「決定」。#346/#347）。
+CI（Linux）の環境の一覧だけではこの 3 件が見えないので、`uv export --frozen --no-dev` の一覧と環境の一覧を突き合わせ、環境に無い依存は PyPI の JSON（`https://pypi.org/pypi/<名前>/<版>/json`）のライセンス欄で判定する（下の「決定」）。
 
 ## 道具の比較
 
@@ -60,7 +60,7 @@ CI（Linux）の環境の一覧だけではこの 3 件が見えないので、`
 | `actions/dependency-review-action` | GitHub の dependency graph | 対応一覧に uv（`uv.lock`）が無い（2026-10-01 に確認: [Dependency graph supported package ecosystems](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/dependency-graph-supported-package-ecosystems)。Python は pip と Poetry だけ） | `allow-licenses` | — | 使えない |
 | `reuse` 6.2.0 | 自分のファイルのライセンス表記（REUSE） | — | — | 依存は見ない | 対象外 |
 
-判定は `maintenance/` の `dak-maint license-check`（#346）に置く。表記ゆれの正規化、`AND` / `OR` の式、パッケージごとの例外と理由を扱い、止まった理由を分かる言葉で出すため。
+判定は `maintenance/` の `dak-maint license-check`に置く。表記ゆれの正規化、`AND` / `OR` の式、パッケージごとの例外と理由を扱い、止まった理由を分かる言葉で出すため。
 
 ## 棚卸し
 
@@ -116,17 +116,17 @@ CI（Linux）の環境の一覧だけではこの 3 件が見えないので、`
 |---|---|---|---|
 | `fastuuid` 0.14.0 | agent | 分類子 `BSD License` | `BSD-3-Clause` |
 | `Jinja2` 3.1.6 | agent, bff | 分類子 `BSD License` | `BSD-3-Clause` |
-| `prompt_toolkit` 3.0.52, 3.0.53 | cli | 分類子 `BSD License` | `BSD-3-Clause`（3.0.53 は wheel と sdist の LICENSE で確かめた。3.0.52 と同じ本文。2026-10-21、#921） |
-| `sqlparse` 0.5.3, 0.6.0 | agent | 分類子 `BSD License` | `BSD-3-Clause`（0.6.0 は sdist の LICENSE で確かめた。0.5.3 と同じ本文。記録は 0.6.0 に替えた。2026-10-21、#900） |
+| `prompt_toolkit` 3.0.52, 3.0.53 | cli | 分類子 `BSD License` | `BSD-3-Clause`（3.0.53 は wheel と sdist の LICENSE で確かめた。3.0.52 と同じ本文。2026-10-21） |
+| `sqlparse` 0.5.3, 0.6.0 | agent | 分類子 `BSD License` | `BSD-3-Clause`（0.6.0 は sdist の LICENSE で確かめた。0.5.3 と同じ本文。記録は 0.6.0 に替えた。2026-10-21） |
 | `wrapt` 1.17.3 | agent | メタデータ `BSD` | `BSD-2-Clause` |
 | `pyasn1_modules` 0.4.2 | agent | メタデータ `BSD` | `BSD-2-Clause` |
 | `packaging` 25.0 | agent | 分類子 `Apache Software License; BSD License` | `Apache-2.0 OR BSD-2-Clause`（`LICENSE` が LICENSE.APACHE か LICENSE.BSD のどちらかと書く） |
 | `python-dateutil` 2.9.0.post0 | agent, maintenance | メタデータ `Dual License` | `Apache-2.0 AND BSD-3-Clause`（2017-12 以降の寄与は両方、それ以前は BSD-3-Clause） |
 | `tiktoken` 0.12.0 | agent | メタデータにライセンス本文 | `MIT` |
-| `nest-asyncio` 1.6.0 | agent | メタデータ `BSD`、分類子 `BSD License` | `BSD-2-Clause`（wheel の LICENSE。`x402` の依存。2026-10-22、#419） |
-| `solana` 0.39.0 | agent | 欄が全部空 | `MIT`（wheel の LICENSE。0.40.0 は `License-Expression` が `MIT`。2026-10-22、#419） |
+| `nest-asyncio` 1.6.0 | agent | メタデータ `BSD`、分類子 `BSD License` | `BSD-2-Clause`（wheel の LICENSE。`x402` の依存。2026-10-22） |
+| `solana` 0.39.0 | agent | 欄が全部空 | `MIT`（wheel の LICENSE。0.40.0 は `License-Expression` が `MIT`。2026-10-22） |
 | `jsonalias` 0.1.1 | agent | どの欄も空 | `MIT`（配布物に LICENSE が無い。配布元 [kevinheavey/jsonalias](https://github.com/kevinheavey/jsonalias/blob/master/LICENSE) が MIT） |
-| `agent-client-protocol` 0.12.1 | cli | どの欄も空（PyPI も空） | `Apache-2.0`（wheel の `dist-info/licenses/LICENSE` が Apache License 2.0。2026-10-07、#554） |
+| `agent-client-protocol` 0.12.1 | cli | どの欄も空（PyPI も空） | `Apache-2.0`（wheel の `dist-info/licenses/LICENSE` が Apache License 2.0。2026-10-07） |
 | `psycopg2-binary` 2.9.13 | agent | 分類子 `GNU Library or Lesser General Public License (LGPL)`、メタデータ `LGPL with exceptions` | `LGPL-3.0-or-later`（LICENSE が LGPL 3 以降と、OpenSSL との結合を認める例外を書く） |
 
 ### 判断が要る依存
@@ -182,7 +182,7 @@ LGPL の部分（psycopg2 本体、`libkeyutils`、`libcrypt`）が論点にな�
 
 ### 決定
 
-決めたこと（PBI #344）:
+決めたこと:
 
 - **許容の一覧は案のとおり**: 許容的なもの（`MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `PSF-2.0`, `Python-2.0`, `CNRI-Python`, `Unlicense`, `0BSD`）と `MPL-2.0`。LGPL は一覧に入れない
 - **個別に認めるのは `psycopg2-binary`（agent、`LGPL-3.0-or-later`）と `jsonalias`（agent、`MIT`）だけ**。表記だけでは決められない残りの 9 件は、確かめた SPDX の記録（許容の一覧の中のライセンスに読み替えるだけで、例外ではない）

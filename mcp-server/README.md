@@ -91,7 +91,8 @@ The server is configured in `main.py`:
 - **Port**: `8000` (mapped to host port `8001` in docker-compose)
 - **Transport**: `streamable-http`
 - **Session Mode**: Stateful (for clean session lifecycle)
-- **`MCP_EXPERIMENTAL_MRTR`**: `true` registers the experimental `confirm_probe` tool, which asks for confirmation with MRTR (`input_required` on 2026-07-28 clients) before creating one file directly in the temp directory. Off by default; a spike for PBI #326, not for production use.
+- **`MCP_EXPERIMENTAL_MRTR`**: `true` registers the experimental `confirm_probe` tool, which asks for confirmation with MRTR (`input_required` on 2026-07-28 clients) before creating one file directly in the temp directory. Off by default; a spike, not for production use.
+- **`MCP_EXPERIMENTAL_EVENTS`**: `true` advertises the experimental Events extension `io.modelcontextprotocol/events` (SEP-3415) and serves `events/list` and `events/poll` for one event type, `workspace.file_changed`: a file created or updated in the caller's session workspace (`data.path` relative to it, `data.mtime`). Poll only (no push or webhook); deletions are not reported. The cursor is opaque and encodes a position in file modification times, so the server keeps no state between polls. With `SANDBOX_MODE=docker` no event type is listed and `events/poll` answers NotFound (the workspace is inside the container). Off by default (without it `events/*` answer `-32601`); an experiment, not for production use.
 - **`MCP_FILES_MAX_INLINE_BYTES`**: a positive number of bytes advertises the experimental file transfer extension `io.modelcontextprotocol/files` (a draft, not an approved MCP extension) with that `maxInlineBytes`, and registers the `save_uploaded_file(path, file)` tool. Its `file` argument carries `x-mcp-file`: a client that supports the extension fills it with an attached file's bytes (base64 in `data`) without passing them through the model, and the tool writes them to `path` as `write_file` would: inside the session workspace under `SANDBOX_MODE=inproc` or `docker`, and anywhere the server can write under the default `SANDBOX_MODE=off`. Data over the limit, data that is not base64 or does not match `size`, a `file` that is not a `FileInput`, and (with a session workspace) a path outside it are refused with `isError` and nothing is written. `MCP_FILES_MAX_SIZE` sets the limit per file (`x-mcp-file.maxSize`; default: the same value). The request body limit (4 MiB by default) is raised to fit a file of that size as base64. Unset or `0` (the default) = off: nothing is advertised and the tool is not listed. Only inline transfer is implemented. A trial (`docs/design/mcp-2026-07-28.md`), not for production use.
 
 ### Per-session isolation (`SANDBOX_MODE`)
@@ -174,7 +175,7 @@ about 450 MB to the image (Node.js and srt) and about 0.5 s to each command,
 and srt is a beta research preview.
 
 **What it does not cover.** The file tools (`read_file`, `write_file`, ...)
-run in the server process, outside srt (protected paths: #109; per-session
+run in the server process, outside srt (per-session
 isolation: `SANDBOX_MODE` above). Commands still inherit the server's
 environment variables.
 

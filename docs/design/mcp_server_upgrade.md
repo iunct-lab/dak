@@ -1,6 +1,6 @@
 # mcp-server: mcp 2.x の MCPServer に移すか
 
-PBI #39。mcp-server の `mcp` 依存を 1.30 から 2.x に上げ、`FastMCP` を `MCPServer` に置き換えるかを記録する。
+mcp-server の `mcp` 依存を 1.30 から 2.x に上げ、`FastMCP` を `MCPServer` に置き換えるかを記録する。
 エージェント側（`agent/pyproject.toml`）は既に `mcp>=2.3,<3`。
 
 ## 結論
@@ -10,11 +10,11 @@ PBI #39。mcp-server の `mcp` 依存を 1.30 から 2.x に上げ、`FastMCP` �
 
 ## 根拠
 
-- #211（PR #809）: `cd mcp-server && uv run pytest -q` が 114 件 green。DNS rebinding 保護の許可・拒否
+- `cd mcp-server && uv run pytest -q` が 114 件 green。DNS rebinding 保護の許可・拒否
   （`tests/test_transport_security.py`）も 2.x のまま通る
 - ツールの名前・引数・戻り値は変えていない（11 個。エージェントと統合テストが今の名前で呼ぶ）
-- 統合構成（fake-LLM、`tests/integration/test_mcp_server.py` を含む）: PR #809 の CI の `integration` が pass（4m43s）
-- 移すと #322・#326・#629 が進められる（下の表）
+- 統合構成（fake-LLM、`tests/integration/test_mcp_server.py` を含む）: CI の `integration` が pass（4m43s）
+- 移すと、MCP 2026-07-28 版への対応（`docs/design/mcp-2026-07-28.md`）と、エージェントを 2026-07-28 版でつなぐ作業が進められる
 
 ## 1.30 から変わった点
 
@@ -34,16 +34,8 @@ PBI #39。mcp-server の `mcp` 依存を 1.30 から 2.x に上げ、`FastMCP` �
 - `.github/dependabot.yml:24-25` のコメント（「mcp 2.x は main.py の移行が必要」）は移行後は古い。`.github` を触る PR は
   マージ判定で利用者に聞くことになり、挙動は変わらないので、意図して直していない。無視を外さないこと
 
-## この移行を前提にする PBI
+## `Session terminated`
 
-| PBI | Task |
-|---|---|
-| #322 | #324、#325 |
-| #326 | #327 |
-| #629 | #212 |
-
-## `Session terminated`（旧 #39 の調査）
-
-旧 #39 は enable_skill が足す絞り込みの McpToolset で `Session terminated` になる回帰を扱っていた。
-原因のセッションは #629 がなくす（セッションなしの 2026-07-28 版でつなぐ）。その確認は #629 の受け入れ条件 3
-（Task #212）で行い、この文書では調べない（#808）。
+enable_skill が足す絞り込みの McpToolset で `Session terminated` になる回帰があった。
+原因のセッションは、セッションなしの 2026-07-28 版でつなぐことでなくなる（`docs/design/mcp-2026-07-28.md` の「エージェント側の接続」）。
+その確認は統合テストで行い、この文書では調べない。

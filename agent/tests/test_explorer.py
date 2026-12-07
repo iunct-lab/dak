@@ -1,4 +1,4 @@
-"""The read-only investigation sub-agent (#85): what it may use, and what the parent sees."""
+"""The read-only investigation sub-agent: what it may use, and what the parent sees."""
 import pytest
 from google.genai import types
 
@@ -124,7 +124,7 @@ async def test_explorer_tool_hides_its_raw_tool_output_from_the_parent_request(m
 
 @pytest.mark.asyncio
 async def test_explorer_runs_on_the_model_the_parent_uses_in_this_call(monkeypatch):
-    """A per-call model (a caller's `dak:model`) also carries the delegated reads (PR #528 review)."""
+    """A per-call model (a caller's `dak:model`) also carries the delegated reads."""
     from google.adk.agents import LlmAgent
     from google.adk.runners import Runner
     from google.adk.sessions import InMemorySessionService
@@ -156,7 +156,7 @@ async def test_explorer_runs_on_the_model_the_parent_uses_in_this_call(monkeypat
 @pytest.mark.asyncio
 async def test_explorer_uses_the_parent_session_key_on_its_mcp_calls(monkeypatch):
     """In an isolated sandbox the key picks the workspace: the sub-agent reads the parent's, and
-    two sessions never use each other's key (#527)."""
+    two sessions never use each other's key."""
     from google.adk.agents import LlmAgent
     from google.adk.runners import Runner
     from google.adk.sessions import InMemorySessionService
@@ -211,7 +211,7 @@ async def _answer(runner, session, fc_id, mode):
 
 
 def _env_explorer(monkeypatch, paths=(".env",), rules=()):
-    """A parent with the explorer whose sub-agent reads `paths`, under a rule that asks for `*.env` (#535)."""
+    """A parent with the explorer whose sub-agent reads `paths`, under a rule that asks for `*.env`."""
     from google.adk.agents import LlmAgent
     from google.adk.runners import Runner
     from google.adk.sessions import InMemorySessionService
@@ -237,7 +237,7 @@ def _env_explorer(monkeypatch, paths=(".env",), rules=()):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["once", "reject"])
 async def test_explorer_confirmation_is_answered_in_the_parent_session(monkeypatch, mode):
-    """The sub-agent's confirmation is the parent session's pending approval; the answer reaches it (#535)."""
+    """The sub-agent's confirmation is the parent session's pending approval; the answer reaches it."""
     runner, sessions, llm, reads = _env_explorer(monkeypatch)
     session = await sessions.create_session(app_name="dak_agent", user_id="u")
 
@@ -261,7 +261,7 @@ async def test_explorer_confirmation_is_answered_in_the_parent_session(monkeypat
 
 @pytest.mark.asyncio
 async def test_explorer_always_approval_reaches_the_parent_state(monkeypatch):
-    """`always` inside the sub-agent stays in the parent session: the next delegation reads without asking (#535)."""
+    """`always` inside the sub-agent stays in the parent session: the next delegation reads without asking."""
     from dak_agent.permission import always_approvals
 
     runner, sessions, _llm, reads = _env_explorer(monkeypatch)
@@ -281,7 +281,7 @@ async def test_explorer_always_approval_reaches_the_parent_state(monkeypatch):
 @pytest.mark.asyncio
 async def test_explorer_asks_again_after_it_was_resumed(monkeypatch):
     """A confirmation the sub-agent needs after the first answer is pending in the parent session too;
-    ADK does not show one from a resumed call by itself (PR #680 review)."""
+    ADK does not show one from a resumed call by itself."""
     runner, sessions, _llm, reads = _env_explorer(monkeypatch, paths=(".env", "b.env"))
     session = await sessions.create_session(app_name="dak_agent", user_id="u")
 
@@ -302,7 +302,7 @@ async def test_explorer_asks_again_after_it_was_resumed(monkeypatch):
 @pytest.mark.asyncio
 async def test_explorer_starts_when_its_own_call_was_approved(monkeypatch):
     """A rule that asks for `dak_explorer` itself: the approved call starts the investigation, and a
-    confirmation inside it is still pending in the parent session (PR #680 review)."""
+    confirmation inside it is still pending in the parent session."""
     runner, sessions, _llm, reads = _env_explorer(monkeypatch, rules=[Rule("local", EXPLORER_NAME, "*", "ask")])
     session = await sessions.create_session(app_name="dak_agent", user_id="u")
 

@@ -170,7 +170,7 @@ def create_remote_a2a_agents(peers: List[A2APeerConfig]) -> List["RemoteA2aAgent
                 description += " " + text
 
             # ADK still gets the URL: its own https / same-origin checks stay.
-            # A stable per-peer context_id is derived from the DAK session; the raw session_id is not sent (#767)
+            # A stable per-peer context_id is derived from the DAK session; the raw session_id is not sent
             agent = RemoteA2aAgent(
                 name=peer.name,
                 agent_card=agent_card_url,

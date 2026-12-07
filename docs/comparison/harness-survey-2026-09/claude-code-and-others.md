@@ -92,7 +92,7 @@ DAK への含意: Fusion の lead/sidekick 分割は DAK の Meta-LLM（`meta_ll
   1. **Condenser**（`context/condenser/`）: `LLMSummarizingCondenser(max_size=240 events, keep_first=2)`。要約は `Condensation` **イベントとして履歴に追記**され、`View.from_events` が LLM に見せる射影を再構成する（履歴は不変）。`agent/agent.py` L776-804: モデルが context-window-exceeded を投げたら**強制 condensation してリトライ**、`hard_context_reset` も用意。
   2. **リスク注釈付き権限**（`security/`）: `llm_security_analyzer=True` が既定で、ツール呼び出しに `SecurityRisk(LOW|MEDIUM|HIGH|UNKNOWN)` をモデル自身が注釈、`ConfirmationPolicy`（`AlwaysConfirm / NeverConfirm / ConfirmRisky(threshold=HIGH)`）で確認要否を決める。
   3. **Claude Code 互換フック**（`hooks/`）: `PreToolUse/PostToolUse/UserPromptSubmit/SessionStart/SessionEnd/Stop`、stdin JSON、`HookDecision allow|deny`。**Critic**（`critic/`）で完了判定を別視点から評価。ツールは `ToolDefinition[Action, Observation]` の型付き Observation。
-- DAK 関連度: **非常に高**。同じ Python、Observation 型。Condenser のイベント追記モデルは ADK の `EventsCompactionConfig` と思想が近く、overflow リトライは DAK #88 そのもの。
+- DAK 関連度: **非常に高**。同じ Python、Observation 型。Condenser のイベント追記モデルは ADK の `EventsCompactionConfig` と思想が近く、overflow リトライは DAK の窓超過からの回復（溢れ回復）そのもの。
 
 #### mini-SWE-agent
 - Python / **MIT**。`agents/default.py` は **190 行**。
@@ -130,20 +130,20 @@ DAK への含意: Fusion の lead/sidekick 分割は DAK の Meta-LLM（`meta_ll
 | 1 | **ツール出力は予算化し、全文はファイルへ退避してポインタを返す** | Manus; Deep Agents `_overflow_clip.py`; CC micro-compact; Codex/OpenCode 切り詰め | **済**（`harness.py` Artifact + `read_tool_output`） |
 | 2 | **圧縮は run 内で、直近窓は保持、要約はスキーマ化** | Pi `reserveTokens/keepRecentTokens`; Deep Agents 0.85/0.10; OpenHands `keep_first`; OpenCode tail 25%; Codex user 20K | **済**（60%/直近 4 イベント）。要約の**構造化スキーマ**は部分的 |
 | 3 | **長時間タスクは圧縮よりリセット + ハンドオフ成果物** | A-Mar; A-Nov（progress file）; OpenHands `hard_context_reset` | **ギャップ**。session state に progress artifact を持ち「リセットして再開」経路が無い |
-| 4 | **KV キャッシュ安定プレフィックス（追記専用・決定論的直列化）** | Manus（キャッシュ 10 倍差）; Codex world-state 差分注入; OpenCode system 1 本; Pi 圧縮時のキャッシュ書込抑止 | **ギャップ**。ModeManager が**ツールリストを切り替える**設計はプレフィックスを壊す → 原則 5 と併せて要再設計（#92, #81） |
+| 4 | **KV キャッシュ安定プレフィックス（追記専用・決定論的直列化）** | Manus（キャッシュ 10 倍差）; Codex world-state 差分注入; OpenCode system 1 本; Pi 圧縮時のキャッシュ書込抑止 | **ギャップ**。ModeManager が**ツールリストを切り替える**設計はプレフィックスを壊す → 原則 5 と併せて要再設計（adaptive mode の評価） |
 | 5 | **ツールは削除せず「マスク」する** | Manus; Deep Agents `_tool_exclusion`; CC MCP 遅延ロード; Codex `tool_search` | **衝突**: `switch_mode` はツール集合を変更。ADK なら `before_model_callback` で `llm_request.config.tools` を絞る＝マスクに寄せられる |
-| 6 | **計画を状態に持ち、末尾で再唱（recitation）** | Manus todo.md; CC TodoWrite; Deep Agents `write_todos`; OpenCode todowrite + plan reminder; Codex update_plan | **ギャップ**（#87）。`planner` は状態に残らない |
+| 6 | **計画を状態に持ち、末尾で再唱（recitation）** | Manus todo.md; CC TodoWrite; Deep Agents `write_todos`; OpenCode todowrite + plan reminder; Codex update_plan | **ギャップ**（計画の永続化）。`planner` は状態に残らない |
 | 7 | **失敗を消さず Observation として残す** | Manus; mini-swe `FormatError`; OpenHands; Codex `success:false` function_call_output; OpenCode `DeniedError`/`CorrectedError` | **済（憲章そのもの）** |
 | 8 | **決定論的ポリシー層（フック）をモデル外に置き、JSON 契約で外部プロセスに委ねる** | CC hooks; OpenHands `hooks/`; Crush; Pi `tool_call` block; Codex hooks crate; OpenCode plugin | **部分**: ADK Plugin callback + mcp-server 側ポリシー。**外部プロセス/HTTP で差し替え可能な契約**は無い |
-| 9 | **権限は段階モード + ルール構文 + リスク分類** | CC 6 モード + `Bash(git *)`; OpenHands `SecurityRisk`; OpenCode ruleset; Codex execpolicy | **ギャップ**（#20/#21/#16）。「確認要」は**ブロックではなく `PermissionRequired` Observation** として返し、BFF/CLI が承認 UI を出す |
-| 10 | **サブエージェントはコンテキスト隔離し要約だけ返す。深さ・並列数を制限。並列に「決定」させない** | CC（深さ 3/同時 20）; Deep Agents `task`; OpenCode task（親の deny のみ継承）; Codex FINAL_ANSWER 封筒; **Cog** | **ギャップ**（#85）。書き込みを伴う並列化は避ける |
-| 11 | **段階的開示**（メタデータ → 本文 → リソース） | agentskills.io; CC `.claude/rules` `paths:`; Codex skills; OpenCode skill ツール | **部分**（`SkillRegistry`）。ADK `SkillToolset` へ移行で仕様準拠（#90） |
+| 9 | **権限は段階モード + ルール構文 + リスク分類** | CC 6 モード + `Bash(git *)`; OpenHands `SecurityRisk`; OpenCode ruleset; Codex execpolicy | **ギャップ**。「確認要」は**ブロックではなく `PermissionRequired` Observation** として返し、BFF/CLI が承認 UI を出す |
+| 10 | **サブエージェントはコンテキスト隔離し要約だけ返す。深さ・並列数を制限。並列に「決定」させない** | CC（深さ 3/同時 20）; Deep Agents `task`; OpenCode task（親の deny のみ継承）; Codex FINAL_ANSWER 封筒; **Cog** | **ギャップ**（サブエージェント）。書き込みを伴う並列化は避ける |
+| 11 | **段階的開示**（メタデータ → 本文 → リソース） | agentskills.io; CC `.claude/rules` `paths:`; Codex skills; OpenCode skill ツール | **部分**（`SkillRegistry`）。ADK `SkillToolset` へ移行で仕様準拠（SkillToolset 移行） |
 | 12 | **安価なガード: ステップ/コスト/時間上限、反復呼び出し検出、フォーマットエラー計数、圧縮スラッシング停止** | mini-swe; Crush; CC; OpenCode doom_loop; OpenCode `agent.steps` | **ギャップ**（実装コスト最小） |
 | 13 | **生成者と評価者を分ける** | A-Mar（Evaluator）; OpenHands `critic/`; Codex review mode; OAI | **部分**: nightly-eval/golden はオフライン。実行時の critic は無い |
 | 14 | **追記専用イベントログ + ステートレスなハーネス再起動** | MA; OpenHands; CC JSONL + `/rewind`; Codex rollout jsonl + fork | **部分**: ADK Session events は追記型。`ResumabilityConfig` 未使用 |
 | 15 | **散文より機械的強制、ドキュメントはエージェントの知識ベース、古い文書は GC。モデル更新ごとに足場を外す** | OAI; A-Mar; CC `/doctor` | **部分**: `charter-review` が「足場の撤去」を定期議題にできる |
 
-補足: 原則 4/5 は DAK の adaptive mode（Meta-LLM によるモード切替）と**直接衝突**する唯一の項目。#92 の判断材料として、「マスク」方式へ寄せることを推奨する。
+補足: 原則 4/5 は DAK の adaptive mode（Meta-LLM によるモード切替）と**直接衝突**する唯一の項目。adaptive mode の評価の判断材料として、「マスク」方式へ寄せることを推奨する。
 
 ---
 
@@ -152,7 +152,7 @@ DAK への含意: Fusion の lead/sidekick 分割は DAK の Meta-LLM（`meta_ll
 | 標準 | 状態（2026-09） | 採用者 | DAK が得るもの |
 |---|---|---|---|
 | **Agent Client Protocol (ACP)** — https://agentclientprotocol.com | Zed が 2025-08 公開。JSON-RPC over stdio。`initialize → session/new|load → session/prompt`、`session/update` 通知、クライアント側メソッド `session/request_permission`, `fs/read_text_file`, `fs/write_text_file`, `terminal/*`。**2026-01-28 に Zed+JetBrains が ACP Registry を公開**、2026-06 時点で 50+ エージェント | Claude Agent, Gemini CLI, Codex CLI, Copilot, Cursor, Cline, OpenCode, Goose, Deep Agents, OpenHands, Hermes | **Zed/JetBrains を無料の UI にできる**。`session/request_permission` は DAK の「障壁 = Observation → 人が判断」に自然に写像 |
-| **Agent Skills** — https://agentskills.io/specification | `SKILL.md` frontmatter（`name` ≤64、`description` ≤1024、`license`, `compatibility`, `metadata`, `allowed-tools`(実験)）、`scripts/ references/ assets/`、3 段の段階的開示 | Claude Code、Codex、OpenCode、Hermes、OpenHands、Deep Agents、ADK `SkillToolset` | 独自 `SkillRegistry` を仕様準拠に置き換えると他ハーネスのスキルをそのまま取り込める（#90） |
+| **Agent Skills** — https://agentskills.io/specification | `SKILL.md` frontmatter（`name` ≤64、`description` ≤1024、`license`, `compatibility`, `metadata`, `allowed-tools`(実験)）、`scripts/ references/ assets/`、3 段の段階的開示 | Claude Code、Codex、OpenCode、Hermes、OpenHands、Deep Agents、ADK `SkillToolset` | 独自 `SkillRegistry` を仕様準拠に置き換えると他ハーネスのスキルをそのまま取り込める（SkillToolset 移行） |
 | **MCP** | **2025-11-25**: Tasks（実験）、URL モード elicitation、sampling with tools。**2026-07-28**: **ステートレスコア**（`Mcp-Session-Id` 廃止）、**MRTR**（SEP-2322: サーバが `resultType: "input_required"` と `requestState` を返し、クライアントが `inputResponses` を付けて再呼び出し。sampling/elicitation を置換）、Tasks は拡張へ、**MCP Apps**、Roots/Sampling/Logging は非推奨（https://blog.modelcontextprotocol.io/posts/2026-07-28/） | 全主要ハーネス | **MRTR は DAK 憲章の実装形そのもの**: mcp-server が決済や危険操作で `input_required` を返し、エージェントが判断してから再呼び出しする流れが標準化される。FastMCP と ADK の MCP アダプタの対応版追跡が必要 |
 | **A2A** | **v1.0 2026-04-09**（署名付き Agent Card、AP2 併設）、**2026-08-17 に AAIF へ移管** | Google/Microsoft/AWS ほか | `a2a_peer_manager.py` の v1.0 互換確認、署名付き Agent Card の検証 |
 | **AGENTS.md** | 2025-12 に MCP / goose と共に **AAIF の創設プロジェクト** | Codex, Cursor, Gemini CLI, Copilot, Pi, Crush, Hermes, OpenHands | OAI 流に AGENTS.md を「目次」、`docs/` を真実にし、重複をリンタで検出 |
@@ -164,12 +164,12 @@ DAK への含意: Fusion の lead/sidekick 分割は DAK の Meta-LLM（`meta_ll
 | 順位 | 候補 | 出典 | DAK にとっての理由 | DAK/ADK でのスケッチ | 規模 | 衝突 |
 |---|---|---|---|---|---|---|
 | 1 | **安価な実行ガード**: 反復ツール呼び出し検出 + ステップ/コスト/時間上限 + 圧縮スラッシング停止 | Crush `loop_detection.go`; mini-swe `AgentConfig`; CC | 小型モデルは同じ呼び出しを繰り返しやすい。最小コストで最大の事故削減 | `before_tool_callback` で `sha256(tool_name+args)` の直近窓を state に保持、閾値超で**ツールを実行せず** Observation を返す。`DAK_MAX_TOOL_CALLS/DAK_MAX_WALL_SECONDS` | S | なし |
-| 2 | **TODO/計画を session state に保存し、モデル呼び出し前に再唱** | Manus todo.md; Deep Agents `write_todos`; CC TodoWrite | 圧縮後に計画が消える問題（#87）。recitation は小型モデルほど効く | `write_todos(items)` → `state["dak:todos"]`; `before_model_callback` で末尾に注入 | S | `planner` と役割重複 → 置換 |
-| 3 | **読み取り専用の調査サブエージェント（Explore 相当）** | CC Explore; Deep Agents `task`; Cog の警告 | #85。**読み取り専用に限定**して決定の分散を避ける | ADK `AgentTool(LlmAgent(name="explore", tools=[read_file, list_files, search_files, grep]))`。深さカウンタで再帰禁止 | M | 書き込み系を含めない |
+| 2 | **TODO/計画を session state に保存し、モデル呼び出し前に再唱** | Manus todo.md; Deep Agents `write_todos`; CC TodoWrite | 圧縮後に計画が消える問題（計画の永続化）。recitation は小型モデルほど効く | `write_todos(items)` → `state["dak:todos"]`; `before_model_callback` で末尾に注入 | S | `planner` と役割重複 → 置換 |
+| 3 | **読み取り専用の調査サブエージェント（Explore 相当）** | CC Explore; Deep Agents `task`; Cog の警告 | 調査サブエージェントの項目。**読み取り専用に限定**して決定の分散を避ける | ADK `AgentTool(LlmAgent(name="explore", tools=[read_file, list_files, search_files, grep]))`。深さカウンタで再帰禁止 | M | 書き込み系を含めない |
 | 4 | **フック契約（PreToolUse/PostToolUse/Stop）を外部プロセス/HTTP に委ねる** | CC hooks の JSON 契約; OpenHands `hooks/`; Crush | ポリシーをエージェントコンテナの外に置け、疎結合を保ったまま「決定論的な強制層」を得る | `DAK_HOOKS` 設定（command/http）を ADK Plugin から起動、CC 互換 JSON。`deny` は Observation | M | hooks 設定は明示 opt-in、既定は空 |
 | 5 | **リスク注釈 + 段階権限を Observation として返す（MRTR 互換）** | OpenHands `SecurityRisk` + `ConfirmRisky`; CC 6 モード; MCP MRTR | 「確認が必要」を**構造化 Observation**にすると BFF/CLI/ACP 全てが同じ承認 UI を作れる | `security_risk` 自己申告 + `DAK_PERMISSION_MODE` + mcp-server ポリシー。要確認なら `{"resultType":"input_required"}` 相当 | M | 憲章と整合 |
-| 6 | **安定プレフィックス（KV キャッシュ）規律 + ツールはマスク** | Manus; CC; Deep Agents `_tool_exclusion`; Pi | llama.cpp の prompt cache は先頭が同一である限り効く。ModeManager の動的ツール切替はこれを毎回壊す | `before_model_callback` で `llm_request.config.tools` を**フィルタ**。`switch_mode` はフィルタ集合の切替に縮退。llama-server `/metrics` の `prompt_tokens_cached` を記録 | M | #92, #81 と衝突。評価で決める |
-| 7 | **窓超過からの回復 + 構造化要約 + ハンドオフ成果物** | OpenHands `agent.py`; A-Mar; Pi | #88 の実装指針 | `on_model_error_callback` で検知→強制圧縮→再試行→無理なら handoff 成果物を state に書いて履歴を切る | M | なし |
+| 6 | **安定プレフィックス（KV キャッシュ）規律 + ツールはマスク** | Manus; CC; Deep Agents `_tool_exclusion`; Pi | llama.cpp の prompt cache は先頭が同一である限り効く。ModeManager の動的ツール切替はこれを毎回壊す | `before_model_callback` で `llm_request.config.tools` を**フィルタ**。`switch_mode` はフィルタ集合の切替に縮退。llama-server `/metrics` の `prompt_tokens_cached` を記録 | M | adaptive mode の評価と衝突。評価で決める |
+| 7 | **窓超過からの回復 + 構造化要約 + ハンドオフ成果物** | OpenHands `agent.py`; A-Mar; Pi | 窓超過からの回復（溢れ回復）の実装指針 | `on_model_error_callback` で検知→強制圧縮→再試行→無理なら handoff 成果物を state に書いて履歴を切る | M | なし |
 | 8 | **モデル別ハーネスプロファイル** | Deep Agents `profiles/`; Pi llama.cpp; mini-swe テキストアクション | 「Qwen 27B/32K ではツール 6 個 + テキストアクション、Claude では全部」 | `HarnessProfile`（compaction 比率、ツール出力予算、allowlist、`text_actions`）を `profiles/*.yaml` でモデル名 glob 解決 | M | なし |
 | 9 | **sandbox-runtime で mcp-server プロセスを包む** | anthropics/sandbox-runtime | `run_command(shell=True)` の P3 サンドボックスを**コード変更なし**で前進 | Dockerfile で `srt --settings sandbox.json -- python main.py` | S〜M | コンテナ内 bubblewrap の検証要 |
 | 10 | **ACP アダプタ** | Zed/JetBrains ACP、Deep Agents `libs/acp`、OpenHands | 50+ エージェントが載る Registry に DAK を出せ、IDE UI が無償で付く | 新コンテナ `acp/`: stdio JSON-RPC ↔ agent の A2A/HTTP | M〜L | 「ACP=人が使う IDE 面、A2A=エージェント間」と整理 |

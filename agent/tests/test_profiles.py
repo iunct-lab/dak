@@ -75,7 +75,7 @@ def test_env_var_still_overrides_profile_value(monkeypatch):
     assert HarnessSettings.from_env("ollama_chat/qwen2.5:7b").tool_output_max_chars == 1234
 
 
-# --- PBI #750: profile `instruction` -> startup base instruction ---
+# --- Profile `instruction` -> startup base instruction ---
 
 def _clear_instruction_env(monkeypatch):
     monkeypatch.delenv("AGENT_INSTRUCTION", raising=False)

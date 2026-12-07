@@ -1,4 +1,4 @@
-"""#629: with ADK_ENABLE_MCP_MODERN_PROTOCOL=1 (set in agent/Dockerfile) the agent speaks MCP 2026-07-28
+"""With ADK_ENABLE_MCP_MODERN_PROTOCOL=1 (set in agent/Dockerfile) the agent speaks MCP 2026-07-28
 (no session) to a server that does, and still reaches a server that only speaks the old handshake.
 
 The servers run in this test (mcp-server/ is not used): a mcp 2.x MCPServer with one tool, ``echo``.
@@ -21,6 +21,7 @@ from google.adk.tools.mcp_tool import McpToolset, StreamableHTTPConnectionParams
 from google.genai import types
 from mcp.server.mcpserver import MCPServer
 
+from dak_agent import skill_tools
 from dak_agent.mcp_headers import SESSION_KEY_HEADER, session_key_header
 
 # What mcp 1.30 (mcp-server/ today, FastMCP with or without json_response) answers to a POST of
@@ -78,12 +79,13 @@ def _recording(app, seen: list, legacy: bool = False):
     return wrapped
 
 
-def _serve(legacy: bool):
+def _serve(legacy: bool, mcp: MCPServer | None = None):
     seen: list = []
+    mcp = mcp or _echo_server()
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    app = _recording(_echo_server().streamable_http_app(json_response=True), seen, legacy=legacy)
+    app = _recording(mcp.streamable_http_app(json_response=True), seen, legacy=legacy)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -91,19 +93,28 @@ def _serve(legacy: bool):
     while not server.started:
         assert time.monotonic() < deadline, "echo server did not start"
         time.sleep(0.05)
-    yield f"http://127.0.0.1:{port}/mcp", seen
-    server.should_exit = True
-    thread.join(timeout=10)
+    try:
+        yield f"http://127.0.0.1:{port}/mcp", seen, mcp
+    finally:
+        # gen.close() raises GeneratorExit at the yield; stop the server either way.
+        server.should_exit = True
+        thread.join(timeout=10)
 
 
 @pytest.fixture
 def modern_server():
-    yield from _serve(legacy=False)
+    gen = _serve(legacy=False)
+    url, seen, _ = next(gen)
+    yield url, seen
+    gen.close()
 
 
 @pytest.fixture
 def legacy_server():
-    yield from _serve(legacy=True)
+    gen = _serve(legacy=True)
+    url, seen, _ = next(gen)
+    yield url, seen
+    gen.close()
 
 
 class ScriptedLlm(BaseLlm):
@@ -167,3 +178,36 @@ def test_legacy_server_falls_back(legacy_server, monkeypatch):
     assert _text(_call_echo(url)) == "hello"
     methods = _methods(seen)
     assert methods.index("server/discover") < methods.index("initialize") < methods.index("tools/call")
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["modern", "legacy"])
+def test_tools_change_shows_on_the_next_get_tools(legacy, monkeypatch):
+    monkeypatch.setenv("ADK_ENABLE_MCP_MODERN_PROTOCOL", "0" if legacy else "1")
+    gen = _serve(legacy=legacy)
+    url, seen, mcp = next(gen)
+    # The same toolset AdaptiveAgent._cached_mcp_toolset keeps across turns.
+    toolset = skill_tools.make_mcp_toolset(url, "http", None)
+
+    async def names():
+        return sorted(t.name for t in await toolset.get_tools())
+
+    async def go():
+        try:
+            before = await names()
+            mcp.add_tool(lambda: "new", name="added")
+            added = await names()
+            mcp.remove_tool("added")
+            removed = await names()
+            return before, added, removed
+        finally:
+            await toolset.close()
+
+    try:
+        before, added, removed = asyncio.run(go())
+    finally:
+        gen.close()
+    assert before == ["echo"]
+    assert added == ["added", "echo"]
+    assert removed == ["echo"]
+    # The connection is the generation under test: only the legacy one opens a session.
+    assert ("initialize" in _methods(seen)) is legacy

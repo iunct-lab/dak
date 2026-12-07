@@ -22,8 +22,11 @@ def test_ops_config_has_the_kit_shape():
 def test_public_sync_targets_the_public_repository():
     sync = _config()["publicSync"]
 
-    assert set(sync) == {"target", "exclude", "rewrite"}  # no allowRefs: what is left out, and why, is not written in the public tree
+    assert set(sync) == {"target", "exclude", "allowRefs", "rewrite"}
     assert sync["target"] == "iunct-lab/dak"
+    maintainer_only = {"docs/maintenance/public-repo.md", "docs/maintenance/issue-workflow.md"}  # numbered procedures of the development repository
+    assert maintainer_only <= set(sync["exclude"])
+    assert set(sync["allowRefs"]) == maintainer_only  # public documents still point at them on purpose; the kit rejects allowRefs that exclude does not remove
     for rel in sync["rewrite"]:  # exclude is absent from the public tree, where this test also runs
         assert (ROOT / rel).exists(), rel
 

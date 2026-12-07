@@ -151,6 +151,7 @@ Get agent capabilities.
 | `ANTHROPIC_API_KEY` | Yes* | - | Anthropic API key |
 | `SESSION_SERVICE_URI` | No | `postgresql://...` | PostgreSQL connection string |
 | `MCP_SERVER_URL` | No | `http://mcp-server:8000/mcp` | MCP Server URL |
+| `MCP_EXPERIMENTAL_EVENTS` | No | - | `true` gives the agent a `poll_events` tool that sends one MCP `events/poll` (Events extension, experimental) to the default MCP server per call, to learn which workspace files changed. Nothing polls in the background. Unset = no tool |
 | `NEXTAUTH_SECRET` | No | - | NextAuth.js secret for JWT validation |
 | `LANGFUSE_PUBLIC_KEY` | No | - | Langfuse public key for monitoring |
 | `LANGFUSE_SECRET_KEY` | No | - | Langfuse secret key for monitoring |
@@ -280,7 +281,7 @@ GeminiModel: Generating content for prompt: ...
 `MCP connected` is logged once per MCP connection: the protocol version the agent
 and the server agreed on, the server's name/version, and the capabilities the server
 declared. The version is `2026-07-28` when the agent connects with
-`ADK_ENABLE_MCP_MODERN_PROTOCOL=1` and the server speaks it (#629). Headers, URLs and
+`ADK_ENABLE_MCP_MODERN_PROTOCOL=1` and the server speaks it. Headers, URLs and
 credentials are not logged.
 
 ## See Also

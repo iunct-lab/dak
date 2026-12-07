@@ -27,7 +27,7 @@
 
 **ループの実行状態**: `session/run-state.ts` の `ensureRunning(sessionID, ...)` でセッションごとに 1 本のループのみ。`prompt_async` はキューして即返し、進捗は `message.part.delta` で全クライアントへ。
 
-**DAK との対比**: OpenCode は bff 相当を持たず「サーバが唯一の真実 + 薄いクライアント」。**承認・質問・進捗のような"待ち"状態はサーバ（agent）側で ID 付き保留キューとして持ち、bff/cli はそれを GET+SSE で映す**という型は、DAK の「複数クライアント横断の承認フロー」問題（#21）に直接効く。
+**DAK との対比**: OpenCode は bff 相当を持たず「サーバが唯一の真実 + 薄いクライアント」。**承認・質問・進捗のような"待ち"状態はサーバ（agent）側で ID 付き保留キューとして持ち、bff/cli はそれを GET+SSE で映す**という型は、DAK の「複数クライアント横断の承認フロー」問題に直接効く。
 
 ---
 
@@ -192,7 +192,7 @@ evaluate(permission, pattern, ...rulesets) =
 
 | # | 候補 | OpenCode での実体 | DAK で重要な理由 | 実装スケッチ | 規模 | 原則との衝突 |
 |---|---|---|---|---|---|---|
-| 1 | **承認/質問の「保留キュー + reply API + イベント」モデル** | `permission/index.ts` `ask/reply/list`、`POST /permission/:id/reply {once\|always\|reject, message?}`、`permission.asked/replied` イベント | 複数クライアント横断の承認（#21）の答え。`reject + message` を Observation としてモデルに返す点は "Agent DECIDES" と整合 | agent に `ApprovalService`（pending dict + asyncio.Future）と `/approvals`, `/approvals/{id}/reply`、SSE。`before_tool_callback` で `await ask()`。bff は HTMX ポーリング/SSE、cli は `dak-cli approve` | M | なし |
+| 1 | **承認/質問の「保留キュー + reply API + イベント」モデル** | `permission/index.ts` `ask/reply/list`、`POST /permission/:id/reply {once\|always\|reject, message?}`、`permission.asked/replied` イベント | 複数クライアント横断の承認の答え。`reject + message` を Observation としてモデルに返す点は "Agent DECIDES" と整合 | agent に `ApprovalService`（pending dict + asyncio.Future）と `/approvals`, `/approvals/{id}/reply`、SSE。`before_tool_callback` で `await ask()`。bff は HTMX ポーリング/SSE、cli は `dak-cli approve` | M | なし |
 | 2 | **`limit.context` に基づく usable 計算と compaction 予約** | `overflow.ts` `usable()`、`maxOutputTokens`（min(output, 32K)） | 8K–32K モデルでは出力予約を差し引かないと即溢れる。`context===0` は無効という落とし穴も設計に含める | LiteLLM `get_model_info()` → Ollama `/api/show` → 設定値。閾値を `context − min(output, reserve)` に | S–M | なし |
 | 3 | **無要約の古いツール出力剪定（prune）** | `compaction.ts` `prune` | 小型モデルでは要約 LLM 呼び出し自体が高コスト/低品質。「古い出力を artifact 参照だけに縮退」する軽量段を要約の前段に置ける | `before_model_callback` で閾値超の function_response を `"[cleared; read_tool_output(id) で再取得可]"` に差し替え | S | なし |
 | 4 | **構造化要約テンプレート + 直近 tail 保持 + prior-summary 更新** | `SUMMARY_TEMPLATE`, `SUMMARY_UPDATE_INSTRUCTIONS`、tail 予算 clamp(usable×0.25, 2K, 15K) | ADK 標準の圧縮より小型モデルに向く。直近 tail をそのまま残すことで「今の作業」が壊れない | 圧縮プロンプトを固定セクション化、tail 保持、要約後に synthetic user "Continue…" | S | なし |

@@ -1,6 +1,6 @@
 # ツール失敗の再試行: ReflectAndRetryToolPlugin を採るか
 
-PBI #91（Task #218, #219）。ADK 標準の `ReflectAndRetryToolPlugin`（google-adk 2.8、
+ADK 標準の `ReflectAndRetryToolPlugin`（google-adk 2.8、
 `google.adk.plugins.reflect_retry_tool_plugin`）を DAK に入れるかを、今の DAK のツール失敗の扱いと
 同じ条件で比べて決める。狙いは、小型モデルの自己修正が止まらなくなるのを防ぐこと。
 
@@ -9,7 +9,7 @@ PBI #91（Task #218, #219）。ADK 標準の `ReflectAndRetryToolPlugin`（googl
 - `AdaptiveAgent._on_tool_error`（`agent/dak_agent/adaptive_agent.py`）: ツールの例外を
   `{"error": "Tool '<name>' failed: <message>"}` の Observation にしてモデルに返す。AP2 の
   `PaymentRequiredError` だけは支払いの Observation にする（払うかはモデルが決める）。回数は数えない
-- `ContextHarnessPlugin.before_tool_callback`（`agent/dak_agent/harness.py`、#170。DAK の既定で有効）:
+- `ContextHarnessPlugin.before_tool_callback`（`agent/dak_agent/harness.py`。DAK の既定で有効）:
   同じ呼び出し（ツール名 + 引数）が `DAK_MAX_REPEATED_TOOL_CALLS`（既定 3）回を超えて続いたら、ツールを
   実行せずに `repeated_call` の Observation を返す。invocation のツール呼び出しが `DAK_MAX_TOOL_CALLS`
   （既定 40）回を超えたら `step_limit_exceeded`、`DAK_MAX_WALL_SECONDS`（既定 300）秒を超えたら
@@ -35,7 +35,7 @@ PBI を起こしたとき（ハーネスの 0 段目の前）は「失敗の繰�
   `_run_on_tool_error_callbacks`）。このプラグインは例外に必ず答える（か投げる）ので、
   **`AdaptiveAgent._on_tool_error` は呼ばれなくなる**
 
-## 比較（#218、`agent/tests/test_reflect_retry.py`）
+## 比較（`agent/tests/test_reflect_retry.py`）
 
 条件: DAK の `AdaptiveAgent` に、スクリプトのモデル（同じツールを同じ引数で呼び続け、成功したか 20 回
 呼んだら答える。指示を無視する最悪の小型モデル）とツール 1 つ。シナリオは「常に失敗」と「3 回失敗して
@@ -67,7 +67,7 @@ Docker・実 LLM は使っていない（2026-09-30、google-adk 2.8）。
   `repeated_call`・`step_limit_exceeded`・`wall_time_exceeded` の Observation を受け取りながらモデル呼び出しは続く。
   モデル呼び出しを止めるのは ADK の `RunConfig.max_llm_calls`（既定 500、環境変数 `ADK_MAX_LLM_CALLS`）だけで、
   超えると `LlmCallsLimitExceededError` で invocation が終わる。呼び出しごとの `dak:max_llm_calls` は解決
-  （`call_config.resolve_call_limits`、#201）まであり、強制は #202（未完）。また、ハーネスのガードは同じ引数で
+  （`call_config.resolve_call_limits`）まであり、強制はまだ無い。また、ハーネスのガードは同じ引数で
   4 回目に成功するはずの呼び出しも止める
 
 ## 判断
@@ -79,12 +79,12 @@ Docker・実 LLM は使っていない（2026-09-30、google-adk 2.8）。
    （`docs/architecture/harness_engineering.md` §3 の 0）と逆になる。throw 無しでは回数の上限にならない
 2. AP2 の `PaymentRequiredError` を `AdaptiveAgent._on_tool_error` より先に握りつぶす。入れるなら
    サブクラスで支払いのエラーを素通しさせる改修が要り、標準のプラグインを使う利点が薄れる
-3. 失敗するツールの実行を繰り返させない役目は、ハーネスの 0 段目（#170、PBI #99）が既に担っている。
+3. 失敗するツールの実行を繰り返させない役目は、ハーネスの 0 段目が既に担っている。
    上限と停止条件はそちら: 同じ呼び出しの実行は `DAK_MAX_REPEATED_TOOL_CALLS`（3）回まで、invocation の
    ツール実行は `DAK_MAX_TOOL_CALLS`（40）回まで、`DAK_MAX_WALL_SECONDS`（300）秒まで。超えたらツールを
    実行せず理由付きの Observation を返す。モデル呼び出しの回数は ReflectAndRetry を入れても減らない
    （throw 無しの表の 21）ので、その上限は別の話で、今は ADK の `RunConfig.max_llm_calls`（既定 500）が
-   例外で止める。呼び出しごとの上限を理由付きで返すのは PBI #134（強制は #202）
+   例外で止める。呼び出しごとの上限を理由付きで返す強制は、まだ無い
 4. 反省の指示は失敗 1 回ごとに約 1,000 文字（に引数とエラー）を足す。小さい窓（8K）のモデルでは、それ自体が圧縮を早める
 
 ## 未検証のこと

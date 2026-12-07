@@ -52,7 +52,7 @@ def test_session_key_differentiates_mcp_session_pool():
     assert key_a == manager._session_key_for(session_key_header(_ctx("u1", "s1")))
 
 
-# --- which servers get the header (#696) ---
+# --- which servers get the header ---
 # The value holds the user id and session id, so it goes only to DAK's own
 # mcp-server: the default one, and agent_config.yaml servers that set
 # `send_session_key: true`. Never to a server the caller chose.
@@ -95,7 +95,7 @@ def test_caller_server_never_gets_the_session_key(agent):
     # Same URL as the `send_session_key: true` server: the caller still gets none.
     toolset = agent._cached_mcp_toolset("http://own-mcp:8000/mcp", "http", {"t"}, follow_redirects=False)
     assert toolset._header_provider is not session_key_header
-    assert toolset._header_provider(None) == {}  # only this call's caller headers (#875), none here
+    assert toolset._header_provider(None) == {}  # only this call's caller headers, none here
 
 
 def test_default_server_gets_the_session_key(agent):

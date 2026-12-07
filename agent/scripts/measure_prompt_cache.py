@@ -1,4 +1,4 @@
-"""Measure what ADK's ContextCacheConfig does to tokens and latency on a real model (PBI #94, Task #225).
+"""Measure what ADK's ContextCacheConfig does to tokens and latency on a real model.
 
 Sends the same multi-turn conversation (a long instruction, a few tool
 definitions, short user turns) through ADK's LiteLlm, once without and once

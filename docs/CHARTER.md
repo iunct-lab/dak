@@ -1,7 +1,7 @@
 # DAK 憲章 (Charter)
 
 > このファイルは Decentralized-Agent-Kit の**目的と判断軸**を定める。
-> 手元で回す `dak-maint`（`watch` / `feature-sync`。定期の workflow は #822 でやめた）や人は、新しいライブラリ・仕様・手法を
+> 手元で回す `dak-maint`（`watch` / `feature-sync`。定期の workflow は 2026-10-17 にやめた）や人は、新しいライブラリ・仕様・手法を
 > 採用すべきか否かを**この憲章に照らして**判断する。四半期ごとに見直す（下記）。
 
 ## Mission
@@ -55,7 +55,7 @@ Protocol)」を土台とする **P2P AI エージェント・エコシステム*
 
 ## 見直しサイクル
 
-- **四半期ごと**に（以前は `charter-review` ワークフローが「Charter review」Issue を起票していた。#822 でやめたので、今は `dak-maint charter-review` を手元で回すか人が見直す）、
+- **四半期ごと**に（以前は `charter-review` ワークフローが「Charter review」Issue を起票していた。2026-10-17 にやめたので、今は `dak-maint charter-review` を手元で回すか人が見直す）、
   landscape の変化（新仕様・新フレームワークの台頭）と本憲章の改訂案を提示する。
 - 初期の目的だけに縛られないよう、スコープ内ドメイン・スコープ外・採用基準を毎回見直す。
 - 憲章の変更は PR で行い、CODEOWNERS（`docs/CHARTER.md`）のレビューを必須とする。

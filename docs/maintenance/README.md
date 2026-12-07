@@ -2,7 +2,7 @@
 
 このリポジトリを継続的・サステナブルに更新し続けるための自動化群の説明。
 全体設計は plan file（`DAK Sustainability & Self-Improvement System`）に対応する。
-定期の workflow は #822 でやめた（下の「ワークフロー一覧」）。以下の Tier とプロバイダの設定は、手元で `dak-maint` を回すときの説明として残す。
+定期の workflow は 2026-10-17 にやめた（下の「ワークフロー一覧」）。以下の Tier とプロバイダの設定は、手元で `dak-maint` を回すときの説明として残す。
 
 ## 判断エンジンの階層
 
@@ -21,11 +21,11 @@
 
 この 2 本は公開側のリポジトリで、同期の PR のテストとラベルの同期に使う。
 
-**#822 でやめたもの**（2026-10-17。開発用を Private にし、DAK 独自の workflow を減らす決定）: `dependency-triage.yml`・`feature-sync.yml`・`tech-watch.yml`・`charter-review.yml`・`nightly-eval.yml`・`capture-golden.yml`・`verify-anthropic.yml`・`project-autoadd.yml`、`dependabot.yml`、定期実行の起票に使った `Python 版の request_issue`、`dak-cloud-eval-bedrock` の IAM ロール。手放した情報: 依存の自動 triage とマージ（Dependabot の PR も来ない）、新技術・依存の新機能・憲章の定期の提案 Issue、nightly eval の pass rate の記録（回帰の検知は統合テストと実 LLM スモークの手動実行）。ロジックの `maintenance/`（`dak-maint`）と DAK スキル `agent/skills/dependency_maintenance/` は残り、手元で回せる（[maintenance/README.md](../../maintenance/README.md)）。新しい Issue の Project への追加と要望の起票は共通キットの入口（`scripts/setup/`）を使う。
+**やめたもの**（2026-10-17。開発用を Private にし、DAK 独自の workflow を減らす決定）: `dependency-triage.yml`・`feature-sync.yml`・`tech-watch.yml`・`charter-review.yml`・`nightly-eval.yml`・`capture-golden.yml`・`verify-anthropic.yml`・`project-autoadd.yml`、`dependabot.yml`、定期実行の起票に使った `Python 版の request_issue`、`dak-cloud-eval-bedrock` の IAM ロール。手放した情報: 依存の自動 triage とマージ（Dependabot の PR も来ない）、新技術・依存の新機能・憲章の定期の提案 Issue、nightly eval の pass rate の記録（回帰の検知は統合テストと実 LLM スモークの手動実行）。ロジックの `maintenance/`（`dak-maint`）と DAK スキル `agent/skills/dependency_maintenance/` は残り、手元で回せる（[maintenance/README.md](../../maintenance/README.md)）。新しい Issue の Project への追加と要望の起票は共通キットの入口（`scripts/setup/`）を使う。
 
 ## 依存の変更（ロックファイル）
 
-- 機能の PBI では依存を足さない（`agent/uv.lock` など `*/uv.lock` を変えない）。足すなら依存の Task（`deps:`）として PBI の最初に切り出し、先にマージする。ロックファイルを変える PR はマージ判定でいつも [聞く] セキュリティで止まり、一緒に入れた機能の PR も止まるため。Dependabot は上の #822 でやめたので、依存の PR は手かバックログの作業で作る。
+- 機能の PBI では依存を足さない（`agent/uv.lock` など `*/uv.lock` を変えない）。足すなら依存の Task（`deps:`）として PBI の最初に切り出し、先にマージする。ロックファイルを変える PR はマージ判定でいつも [聞く] セキュリティで止まり、一緒に入れた機能の PR も止まるため。Dependabot は上に書いたとおり 2026-10-17 にやめたので、依存の PR は手かバックログの作業で作る。
 - 公開から期間が経っていない版は、lock を作り直しても選ばれない。6 つの `pyproject.toml`（`agent/`・`mcp-server/`・`bff/`・`cli/`・`maintenance/`・`tests/integration/`）の `[tool.uv] exclude-newer` が期間を決める。期間の値は `pyproject.toml` が正本で、ここには写さない。置いてあることは `scripts/test_uv_policy.py` が見る。
 - 脆弱性の修正のように待たずに入れる版は、そのディレクトリの `pyproject.toml` の `[tool.uv] exclude-newer-package` に、そのパッケージだけを書いて外す（書式は `exclude-newer-package = { パッケージ名 = false }`）。そのうえで `uv lock --upgrade-package パッケージ名` で版を上げ、`uv.lock` に入った版を確かめる（外しただけでは、lock にある版がそのまま残る）。外した理由と、外しを消す目安（公開から期間が経った後）は、依存の更新の要望 Issue（`依存の更新: YYYY-MM`）に書く。外しを消し忘れると、そのパッケージだけ新しい版が無条件に入り続ける。出典: [uv の `exclude-newer-package`](https://docs.astral.sh/uv/reference/settings/#exclude-newer-package)。
 - `needs-human-review`（`dak-maint triage` が人のレビューに回す印。`maintenance/src/dak_maintenance/decide.py`）の付いた依存の PR は、`dak-maint triage` でその週のうちに処理する（マージする）か閉じる。開いたまま残さない。開いた PR が触るファイルとの重なりで、並列ガードが機能の PBI を後回しにするため。
@@ -43,7 +43,7 @@
      - **OpenAI**: `https://api.openai.com/v1` / `gpt-6-luna`（$0.10/$0.50）。`gpt-5.6-luna` $0.20/$1.20、`gpt-5-nano` $0.05/$0.40
      - **Gemini**: `https://generativelanguage.googleapis.com/v1beta/openai` / `gemini-3.5-flash-lite`（$0.30/$2.50、AI Studio 無料枠あり。無料枠の入出力は Google の製品改善に使われうる）。`gemini-3.5-flash` $1.50/$9.00、`gemini-3.8-flash` $0.75/$3.75（2026-12-31 まで。2027-01-01 から $1.50/$7.50）
      - **Ollama**: `http://<host>:11434/v1` / `llama3.1:8b`（無料・要ホスト）
-     - **Amazon Bedrock（IAM。API キー不要）**: `MAINT_LLM_MODEL=bedrock/global.openai.gpt-6-luna`（inference profile。`MAINT_LLM_BASE_URL` / `MAINT_LLM_API_KEY` は使わない）。手元の AWS 認証情報で Converse API を呼ぶ（GitHub の OIDC で引き受けていた IAM ロールは #822 で消した）。応答が途中で切れた・空のときは失敗として扱う（「提案 0 件」には見せない）
+     - **Amazon Bedrock（IAM。API キー不要）**: `MAINT_LLM_MODEL=bedrock/global.openai.gpt-6-luna`（inference profile。`MAINT_LLM_BASE_URL` / `MAINT_LLM_API_KEY` は使わない）。手元の AWS 認証情報で Converse API を呼ぶ（GitHub の OIDC で引き受けていた IAM ロールは 2026-10-17 に消した）。応答が途中で切れた・空のときは失敗として扱う（「提案 0 件」には見せない）
    - `MAINT_LLM_MODEL` / `MAINT_LLM_API_KEY` / `MAINT_LLM_BASE_URL` が使うモデルに足りないと、triage は heuristic（キーワード）評価にフォールバックし、reasoning 系は提案 0 件で失敗しない。ただし Anthropic のモデル（`anthropic/…`）は `MAINT_LLM_BASE_URL` が無くても API キーがあれば呼ぶので、有料の呼び出しを避けるなら `MAINT_LLM_API_KEY` を渡さない。
    - **Web 検索は Tavily を使用**: 環境変数 `TAVILY_API_KEY`。
      `watch` / `charter-review` は Web 検索が必須なので、未設定だと提案 0 件になる
@@ -58,13 +58,13 @@
   判定に読む欄は `vulnerabilities[].id` と `vulnerabilities[].dependency.{name,version}` だけ。
   **脆弱性があると終了コードは 1** なので、終了コードでなく JSON が読めるかで成否を決める
   （読めなければ `AuditResult.error`。「脆弱性 0 件」とは区別する）。preview の出力なので欄は変わりうる。
-  （`dependency-triage` は #822 でやめた。以下は手元の `dak-maint triage` の説明。）
+  （`dependency-triage` は 2026-10-17 にやめた。以下は手元の `dak-maint triage` の説明。）
   `dak-maint triage` は `--audit-before FILE --audit-after FILE`（上の JSON の出力）を受け取ると、更新で直る ID を
   結果の `fixes_vulnerabilities`・理由・`security` ラベルに出す。自動マージの可否（`decide`）は変えない。
-- **コンテナの uv の版**（#766）: コンテナのビルドに使う uv は、`agent/Dockerfile`・`mcp-server/Dockerfile`・`bff/Dockerfile`・
+- **コンテナの uv の版**: コンテナのビルドに使う uv は、`agent/Dockerfile`・`mcp-server/Dockerfile`・`bff/Dockerfile`・
   `agent/Dockerfile.lambda` の `COPY --from=ghcr.io/astral-sh/uv:<版>` で版を固定している（今は `ghcr.io/astral-sh/uv:0.13.4`。
-  GHSA-hq85-5cpj-mr62 の CA を外した版（#940））。`latest` は使わない（ビルドのたびに uv の破壊的変更が黙って入る）。
-  更新を提案する仕組みは無い（Dependabot は #822 でやめた）。上げるときは手かバックログの作業で 4 つを同じ版にし、
+  GHSA-hq85-5cpj-mr62 の CA を外した版）。`latest` は使わない（ビルドのたびに uv の破壊的変更が黙って入る）。
+  更新を提案する仕組みは無い（Dependabot は 2026-10-17 にやめた）。上げるときは手かバックログの作業で 4 つを同じ版にし、
   `dak-maint triage --package ghcr.io/astral-sh/uv --from <今の版> --to <新しい版>` で判定する。
   uv は 0.x の minor で破壊的変更を出すので、`ghcr.io/astral-sh/uv` だけは 0.x の minor の上げ（例 0.12.24 → 0.13.0）を
   `major` と判定し（`semver.py` の `ZERO_MINOR_BREAKING`）、人のレビューに回す。patch の上げとほかの依存の 0.x の判定は変わらない。

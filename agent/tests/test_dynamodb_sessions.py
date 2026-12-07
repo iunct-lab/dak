@@ -1,4 +1,4 @@
-"""PBI #721 acceptance criterion 1 (storage side), Task #720: a session kept in
+"""A session kept in
 DynamoDB continues across turns. A dict-backed fake table stands in for boto3's
 `Table`; the 2-turn test drives a real ADK `Runner` with a recording `BaseLlm`
 (same technique as `test_call_scoped_output_schema.py`)."""

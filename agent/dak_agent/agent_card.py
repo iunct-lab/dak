@@ -1,4 +1,4 @@
-"""Sign the Agent Card DAK serves (PBI #638, docs/architecture/a2a.md §7).
+"""Sign the Agent Card DAK serves (docs/architecture/a2a.md §7).
 
 `entrypoint.sh` writes `agent.json`; ADK reads it when the app is built and
 serves it at `/a2a/dak_agent/.well-known/agent-card.json`. When a signing key
@@ -6,7 +6,7 @@ is set, the card gets one JWS signature (A2A 1.0 §8.4, ES256) before ADK reads
 it. Without a key the card is left as it is.
 
 Before signing, the skills the agent loads (`AGENT_SKILLS_DIRS`) replace the
-card's `skills`, so a peer reading the card sees what this agent can do (PBI #639).
+card's `skills`, so a peer reading the card sees what this agent can do.
 """
 import json
 import logging

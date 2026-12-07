@@ -132,7 +132,7 @@ def test_replanning_updates_pact(mock_context):
 
 
 def test_planner_restriction_does_not_block_write_todos_and_read_plan(mock_context):
-    """PBI #87: the plan's progress (write_todos/read_plan, state `dak_todos`)
+    """The plan's progress (write_todos/read_plan, state `dak_todos`)
     is separate from the pact's tool restriction (planner, `enforcer_allowed_tools`)."""
     mock_context.state[PLAN_KEY] = ["read_file"]
 

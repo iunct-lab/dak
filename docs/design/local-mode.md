@@ -1,19 +1,19 @@
 # ローカル実行モード: CLI からエージェントをプロセス起動するか
 
-PBI #15。`dak-cli` から、常駐の agent コンテナ（HTTP）を通さずにエージェントを動かす「ローカル実行モード」を
+`dak-cli` から、常駐の agent コンテナ（HTTP）を通さずにエージェントを動かす「ローカル実行モード」を
 入れるかを決める。この文書は採否の判断までを扱う（決定: 入れない。§5）。
 
-- §1 比べた 3 案と比較表（#227）
+- §1 比べた 3 案と比較表
 - §2 二重メンテ回避の方針（コード共有境界）
-- §3 #17（CLI の単発呼び出し契約）との関係
-- §4 #16（権限境界）との関係
+- §3 CLI の単発呼び出し契約との関係
+- §4 権限境界との関係
 - §5 採否
 - §6 未検証事項
 
-元の動機（PBI #15 の移行前の記録）: Claude Code は CLI とエージェントが一体なので他のシステムから呼びやすい。
+元の動機（移行前の記録）: Claude Code は CLI とエージェントが一体なので他のシステムから呼びやすい。
 DAK は agent / mcp-server / bff が常駐コンテナに分かれているので、手軽な単発呼び出しがしづらい。
 
-## 1. 比べた 3 案（#227、2026-10-09 時点）
+## 1. 比べた 3 案（2026-10-09 時点）
 
 - **A: HTTP 経由を維持（今）**。`cli/src/client.py` の `AgentClient` が `requests` で agent の公開 API
   （`/apps/dak_agent/users/.../sessions`・`/run`・`/run_sse`・`/approvals`）を叩く。CLI は `dak_agent` を import しない
@@ -32,7 +32,7 @@ DAK は agent / mcp-server / bff が常駐コンテナに分かれているの�
 | `dak-cli --help`（今の CLI） | 初回 2.0 秒、2 回目 0.5 秒 |
 | venv の大きさ | agent 425 MB / cli 28 MB |
 
-Lambda（S1）の Init も 8.6 秒から上限 10 秒超えだった（`docs/architecture/serverless.md` §3、#252）。同じ import が B・C の毎回の起動にかかる。
+Lambda（S1）の Init も 8.6 秒から上限 10 秒超えだった（`docs/architecture/serverless.md` §3）。同じ import が B・C の毎回の起動にかかる。
 
 ### 比較表
 
@@ -43,8 +43,8 @@ Lambda（S1）の Init も 8.6 秒から上限 10 秒超えだった（`docs/arc
 | 承認の口（`/approvals`） | ある（`agent/dak_agent/server.py`） | 無い。FastAPI のルートなので、CLI 側に一覧と返答を作り直す | ある |
 | 設定（モデル・MCP・skills・A2A peer） | agent コンテナの環境変数だけ | CLI の環境に同じ環境変数が要る（`agent.py` が import 時に読む）。skills の既定は `dak_agent` パッケージの隣の `skills`（`adaptive_agent.py` が `__file__` から解決するので、CLI の配布物に同梱が要る） | B と同じ |
 | 独立コンテナ / CLI の公開 API 境界 | 保つ。CLI は HTTP の公開 API だけに依存 | 崩す。CLI が `dak_agent` の内部（import 時の組み立て、App の名前、環境変数の一覧）と google-adk・litellm に依存し、依存が 28 MB → 425 MB | コードは HTTP で分かれるが、CLI が agent パッケージの配布物と起動の仕方に依存し、依存の大きさは B と同じ |
-| 権限（#16） | agent の `PermissionPlugin` が判断 | `app` を使う限り同じプラグインが効く | 同じ |
-| #17 の単発呼び出し契約 | 前提どおり | 結果を CLI の中の `Event` から作り直すので、HTTP と同じ結果の形を別のコードで保つ | 前提どおり |
+| 権限 | agent の `PermissionPlugin` が判断 | `app` を使う限り同じプラグインが効く | 同じ |
+| 単発呼び出しの契約 | 前提どおり | 結果を CLI の中の `Event` から作り直すので、HTTP と同じ結果の形を別のコードで保つ | 前提どおり |
 
 ## 2. 二重メンテ回避の方針（コード共有境界）
 
@@ -57,27 +57,27 @@ Lambda（S1）の Init も 8.6 秒から上限 10 秒超えだった（`docs/arc
 - B を採ると、この 2 点が両方とも崩れる（CLI が `app` を import し、`/approvals` と結果の形を CLI 側にもう 1 つ持つ）。
   C は 1 点目を保つが、CLI の配布物に agent を同梱することになる
 
-## 3. #17（CLI の単発呼び出し契約）との関係
+## 3. CLI の単発呼び出し契約との関係
 
-#17 の決定ログ（2026-09-21）は、HTTP/A2A から呼ぶときの呼び出しごとの設定（#137 指示と出力スキーマ・#136 ツール選択・
-#138 モデル・#134 上限・#140 検査）の**結果の形に、CLI の単発呼び出し契約を揃える**方針。
+CLI の単発呼び出し契約の決定（2026-09-21）は、HTTP/A2A から呼ぶときの呼び出しごとの設定（指示と出力スキーマ・ツール選択・
+モデル・上限・検査）の**結果の形に、CLI の単発呼び出し契約を揃える**方針。
 `docs/architecture/cli_call_contract.md` §3-4 はこれを受け、構造化された失敗（`{"error": <種別>, ...}`）を HTTP・A2A・CLI で同じ名前・同じキーで判定できるようにしている。
 
 - `dak-cli run`（`cli/src/main.py:103`）の stdin・`--format json`・exit code の契約（同文書 §2）は、`AgentClient` が HTTP で得た ADK のイベントを前提にしている
-- B を採ると、CLI は HTTP を通らずに `Runner` のイベントから結果を作るので、HTTP/A2A と同じ結果の形をもう 1 つのコードで保つことになる（契約の二重化）。#17 の前提が崩れる
-- A・C は #17 の前提のまま。元の動機の「手軽な単発呼び出し」は、#17（stdin・機械可読の出力・exit code）と #314（`dak-cli acp`）が HTTP 経由のまま扱っている
+- B を採ると、CLI は HTTP を通らずに `Runner` のイベントから結果を作るので、HTTP/A2A と同じ結果の形をもう 1 つのコードで保つことになる（契約の二重化）。契約の前提が崩れる
+- A・C は契約の前提のまま。元の動機の「手軽な単発呼び出し」は、単発呼び出しの契約（stdin・機械可読の出力・exit code）と `dak-cli acp` が HTTP 経由のまま扱っている
 
-## 4. #16（権限境界）との関係
+## 4. 権限境界との関係
 
-`docs/design/permission-boundary.md` の決定 1（#166）: 許可・確認・拒否の判断は agent 側の `before_tool_callback`
-（App のプラグイン `PermissionPlugin`、#101 で実装）に一元化し、ローカル・リモートの MCP を問わず agent を通る呼び出しに当てる。
+`docs/design/permission-boundary.md` の決定 1: 許可・確認・拒否の判断は agent 側の `before_tool_callback`
+（App のプラグイン `PermissionPlugin`）に一元化し、ローカル・リモートの MCP を問わず agent を通る呼び出しに当てる。
 
 - 判断はいつも `app` を動かすプロセスの中にあるので、実行方式（HTTP / プロセス起動）を変えても、この結論は変わらない。B でも `app` を使う限り同じプラグインが効く
 - 変わるのは確認（ask）への答え方。A・C は `/approvals`（`docs/design/approval-queue.md`）で、どのクライアントからも答えられる。B は確認の保留をプロセスの外に出す口が無いので、同じプロセスの中で答えるか、口を作り直すことになる（§1 の比較表）
 
 ## 5. 採否
 
-**決定: ローカル実行モード（B・C）は入れない。A（HTTP 経由）を維持する。**（PBI #15）
+**決定: ローカル実行モード（B・C）は入れない。A（HTTP 経由）を維持する。**
 `cli/src/client.py` の先頭に、この文書への参照を置いた。
 
 根拠:
@@ -85,7 +85,7 @@ Lambda（S1）の Init も 8.6 秒から上限 10 秒超えだった（`docs/arc
 1. 独立コンテナの規約（CLAUDE.md「独立コンテナ/疎結合を壊さない」）。B は CLI を agent の内部実装に依存させる。C もコードは分かれるが配布物で結びつく（§1、§2）
 2. 状態と承認。B は確認の保留と `/approvals` を失うか作り直しになり、セッションを残すには DB に直接つなぐ（§1、§4）
 3. 起動コスト。B・C は毎回 8 秒超の import がかかり、今の CLI（0.5〜2 秒 + 1 ターン）より遅い。常駐させれば A と同じになる（§1）
-4. #17・#314 が HTTP 経由のまま単発呼び出しを進めており、B はその契約を二重化する（§3）
+4. 単発呼び出しの契約と `dak-cli acp` が HTTP 経由のまま進んでおり、B はその契約を二重化する（§3）
 
 見直す条件: agent の import が数百ミリ秒に収まる、または docker compose を使えない利用者の要件が出たとき。
 そのときも C（サーバを代理起動して HTTP で叩く）から検討し、B（CLI が `app` を import する）は §2 の境界を崩すので選ばない。

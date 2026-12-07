@@ -1,4 +1,4 @@
-"""#633: a tool call's trace ID reaches the MCP server in ``_meta.traceparent``.
+"""A tool call's trace ID reaches the MCP server in ``_meta.traceparent``.
 
 The traceparent is put there by the mcp SDK (SEP-414); DAK only makes sure a TracerProvider
 exists (``ensure_tracer_provider``) so spans have real IDs without LangFuse, and logs the trace

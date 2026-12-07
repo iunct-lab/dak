@@ -69,7 +69,7 @@ class TestModeManager(unittest.TestCase):
         self.assertGreater(manager.max_context_tokens, ModeManager.MODEL_MAX_TOKENS["default"])
 
     def test_context_window_tests_use_bundled_model_map(self):
-        """The window assertions here hold for the locked litellm, not upstream's live map (conftest.py, #618)."""
+        """The window assertions here hold for the locked litellm, not upstream's live map (conftest.py)."""
         from litellm.litellm_core_utils.get_model_cost_map import get_model_cost_map_source_info
         info = get_model_cost_map_source_info()
         # Forced by the env, not a fallback after a failed remote fetch.

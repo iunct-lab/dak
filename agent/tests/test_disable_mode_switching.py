@@ -1,4 +1,4 @@
-"""DISABLE_MODE_SWITCHING reaches the root agent (#221)."""
+"""DISABLE_MODE_SWITCHING reaches the root agent."""
 import importlib
 
 import pytest

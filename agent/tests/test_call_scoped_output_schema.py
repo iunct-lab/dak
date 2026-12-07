@@ -1,4 +1,4 @@
-"""PBI #137 acceptance criteria 2 and 3: a `dak:output_schema` passed with a
+"""A `dak:output_schema` passed with a
 call puts a structured-output spec on that call's LLM request, and a reply
 that does not match it comes back as a structured failure.
 Same `Runner` + recording `BaseLlm` technique as
@@ -112,7 +112,7 @@ async def test_reply_not_matching_output_schema_becomes_structured_failure(monke
 
     texts = await _run(app, sessions, session.id, state_delta={"dak:output_schema": SCHEMA})
 
-    # Regenerated up to the default limit, then the failure keeps #137's name.
+    # Regenerated up to the default limit, then the failure keeps its name.
     failure = json.loads(texts[-1])
     assert failure["error"] == "output_schema_validation_failed"
     assert [i["path"] for i in failure["issues"]] == ["date"]

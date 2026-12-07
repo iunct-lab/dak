@@ -1,4 +1,4 @@
-"""analyze_langfuse.py reads Langfuse credentials only from the environment (#287)."""
+"""analyze_langfuse.py reads Langfuse credentials only from the environment."""
 
 import runpy
 from pathlib import Path

@@ -1,4 +1,4 @@
-"""PBI #135 acceptance criteria 1 and 7 (code side): the Lambda entry runs one
+"""The Lambda entry runs one
 turn in a throwaway in-memory session, without a database, and keeps the
 request text out of logs. Recording `BaseLlm` as in
 `test_call_scoped_output_schema.py`."""
@@ -321,7 +321,7 @@ async def test_finish_error_is_a_failed_result_and_the_row_stays_running(monkeyp
     assert table.items[("J#j1", "JOB")]["status"] == "running"
 
 
-# PBI #721 / Task #722: `session_id` keeps the session in the table.
+# `session_id` keeps the session in the table.
 
 def _scripted(*turns):
     """A recording `BaseLlm` that answers each call with the next item of
@@ -593,7 +593,7 @@ def test_output_too_large_keeps_the_timed_out_observation(table):
     assert "output" not in item
 
 
-# PBI #879 / Task #880: a turn that ends with `attempt_answer` (Enforcer Mode)
+# a turn that ends with `attempt_answer` (Enforcer Mode)
 # returns its `answer` as the output.
 
 def _attempt(answer):
@@ -666,7 +666,7 @@ async def test_blocked_attempt_answer_is_not_the_output(monkeypatch, table):
     assert (waiting["status"], waiting["output"]) == ("waiting", "")
 
 
-# PBI #837 / Task #838: "stream": true writes the turn as NDJSON while it runs.
+# "stream": true writes the turn as NDJSON while it runs.
 
 async def _stream(event, context=None):
     lines = []
@@ -771,7 +771,7 @@ async def test_stream_asks_the_model_to_stream_and_writes_partial_text(monkeypat
     assert (await lambda_handler.run({"message": "hi"}))["output"] == "hello" and asked[-1] is False
 
 
-# PBI #837 / Task #839: `parts` are attachments after the message.
+# `parts` are attachments after the message.
 
 _PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 _ATTACHMENTS = [{"text": "notes.txt says hello"}, {"inlineData": {"mimeType": "image/png", "data": _PNG}}]
@@ -861,7 +861,7 @@ async def test_an_attachment_too_large_for_the_session_table_is_named(monkeypatc
     assert requests == []
 
 
-# PBI #837 / Task #875: the caller's MCP servers, with an Authorization header
+# the caller's MCP servers, with an Authorization header
 # held for the turn only.
 
 _TOKEN = "Bearer test-token"

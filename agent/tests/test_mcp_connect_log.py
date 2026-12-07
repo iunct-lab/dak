@@ -1,8 +1,8 @@
-"""#672: an MCP connection logs what it negotiated, as one line.
+"""An MCP connection logs what it negotiated, as one line.
 
 `apply_patches()` wraps `ClientSession.adopt`, which both the legacy `initialize` handshake
 and the 2026-07-28 `server/discover` end in. ADK picks between them with its feature flag
-`ADK_ENABLE_MCP_MODERN_PROTOCOL` (#629). A small mcp 2.x MCPServer runs in this test
+`ADK_ENABLE_MCP_MODERN_PROTOCOL`. A small mcp 2.x MCPServer runs in this test
 (mcp-server/ is not used); it answers both.
 """
 import asyncio

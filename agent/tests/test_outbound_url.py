@@ -1,4 +1,4 @@
-"""check_outbound_url / PinnedTransport: URLs given to tools must not reach internal addresses (#728)."""
+"""check_outbound_url / PinnedTransport: URLs given to tools must not reach internal addresses."""
 import socket
 
 import httpx

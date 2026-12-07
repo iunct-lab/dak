@@ -11,19 +11,19 @@ DAK の「実モデル」品質を継続的に測るための仕組み（要件6
    → 増やし方: `tests/integration/golden/README.md`
 
 2. **実LLM スモーク**（小型 Ollama, 寛容アサーション, 手動）
-   以前は `nightly-eval.yml` が夜間に回して pass-rate を `history.jsonl`（リリース `eval-history` の asset）に追記していた。#822 でやめたので、回帰の検知は `./scripts/smoke_local_llm.sh`（`DAK_SMOKE_REAL_LLM=1`）の手動実行。PR ゲートではなく傾向シグナル。
+   以前は `nightly-eval.yml` が夜間に回して pass-rate を `history.jsonl`（リリース `eval-history` の asset）に追記していた。2026-10-17 にやめたので、回帰の検知は `./scripts/smoke_local_llm.sh`（`DAK_SMOKE_REAL_LLM=1`）の手動実行。PR ゲートではなく傾向シグナル。
 
 補助: 同じスモークを安価なクラウドモデルで手動実行することもできる
 （`./scripts/smoke_cloud_llm.sh`、既定 `openai/gpt-5.6-luna`、1 回数セント程度）。
 ローカルの GPU/メモリが塞がっている時や、プロバイダ採用前の品質確認に使う。
 小型ローカル LLM の候補比較（`qwen3:14b` など）は [local-models.md](local-models.md)。
-Bedrock のクラウドモデルで回すときの費用・頻度の比較（過去の調査。GitHub OIDC の経路と IAM ロールは #822 で消した）は [cloud-eval.md](cloud-eval.md)。
+Bedrock のクラウドモデルで回すときの費用・頻度の比較（過去の調査。GitHub OIDC の経路と IAM ロールは 2026-10-17 に消した）は [cloud-eval.md](cloud-eval.md)。
 
 ## history.jsonl
 
 記録は git の外に持つ: リリース `eval-history`（版ではない固定のリリース）の asset `history.jsonl`。
-以前は毎晩 nightly-eval（#822 でやめた。記録は 2026-10-17 で止まっている）が asset を落として 1 行足し、その全体の写しを実行の artifact `nightly-eval` に残してから asset を差し替える。
-main への直接の push はルールセットに止められ、評価の結果は枝に含める内容でもないため（#517）。
+以前は毎晩 nightly-eval（2026-10-17 にやめた。記録もその日で止まっている）が asset を落として 1 行足し、その全体の写しを実行の artifact `nightly-eval` に残してから asset を差し替える。
+main への直接の push はルールセットに止められ、評価の結果は枝に含める内容でもないため。
 
 ```bash
 gh release download eval-history -p history.jsonl          # 今の記録を落とす
@@ -42,7 +42,7 @@ gh release download eval-history -p history.jsonl          # 今の記録を落�
 - `runs`: 数えた JUnit XML の数（同じ eval の実行回数）。`total`・`passed` などは `runs` 回分の合計。この項目の無い古い行は `runs: 1` とみなす
 - `cases`: テストケース（`classname::name`）ごとの通過の割合（小数 3 桁）。分母は `runs` で、skip とその回に無いケースは通過に数えない。`pass_rate` は全体の 1 つの率で、どのケースが不安定かは `cases` で見る。この項目の無い古い行は欄なし
 - `args_judge_model`: ツールの引数の意味の一致を判定したモデル。空は意味の一致を使っていない。この項目の無い古い行は空とみなす（[ツールの引数の比べ方](#ツールの引数の比べ方)）
-- `vulnerabilities`: 5 つの `uv.lock`（`agent`・`mcp-server`・`bff`・`cli`・`integration`）を `uv audit`（preview）にかけた結果。lock ごとに `{"ids": [GHSA/CVE の ID], "error": null}`、audit できなかった lock は `ids` が空で `error` に理由。見るだけで、成否には使わない（nightly は #822 でやめた）。ID を渡さない経路（Bedrock のジョブ）と古い行は `{}` か欄なし
+- `vulnerabilities`: 5 つの `uv.lock`（`agent`・`mcp-server`・`bff`・`cli`・`integration`）を `uv audit`（preview）にかけた結果。lock ごとに `{"ids": [GHSA/CVE の ID], "error": null}`、audit できなかった lock は `ids` が空で `error` に理由。見るだけで、成否には使わない（nightly は 2026-10-17 にやめた）。ID を渡さない経路（Bedrock のジョブ）と古い行は `{}` か欄なし
 - `context`: 長いツールループの指標。実 LLM スモークの `test_long_investigation_records_context_metrics` が同じセッションで数ターンのファイル調査を回し、`record_testsuite_property`（スイートは xunit2）で JUnit XML に残した `context_*` の property の和。`model_calls` はモデルの呼び出し（usage・エラー・ハーネスの `[CONTEXT_OVERFLOW]` の応答のどれかを持つイベント）、`overflow_calls` はそのうちエラーか `[CONTEXT_OVERFLOW]` で返った数、`overflow_rate` はその比（和から計算し直す）、`compactions` はセッションの圧縮のイベント（`actions.compaction`）の数、`total_tokens` は `usageMetadata.totalTokenCount` の和。残すには、スモークが書く `eval-report-N.xml` を `eval-record` に渡す（「複数回の実行」の手順）。property の無い XML と古い行は `{}` か欄なし。決定論の側の窓超過の回帰（巨大なツール結果を 1 回の依頼で繰り返す）は fake-LLM の `tests/integration/test_context_harness_stress.py`
 
 ### 複数回の実行（`DAK_SMOKE_RUNS`）
@@ -85,6 +85,6 @@ pass_rate の推移を見て、モデル更新やプロンプト改善の効果�
 ```
 実LLMスモークで新しい成功セッション
   └─ capture_golden.py で決定論 golden に凍結
-       └─ （以前は capture-golden ワークフローが PR 提案。#822 でやめたので、今は手元で PR にする）
+       └─ （以前は capture-golden ワークフローが PR 提案。2026-10-17 にやめたので、今は手元で PR にする）
             └─ マージで PR CI の回帰スイートが増える
 ```
