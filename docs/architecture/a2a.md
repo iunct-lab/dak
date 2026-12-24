@@ -12,6 +12,7 @@ A2A 仕様 1.0 とのずれを測った結果と、版の混在（0.3 の相手�
 - §6 ほかのフレームワークのクライアント（候補）
 - §7 別の A2A エージェントに任せる（Consumer の `a2a_peers`）
 - §8 適合テスト（CI の a2a-tck）
+- §9 ファイルの扱い
 
 調べたもの（2026-10-07）:
 
@@ -304,3 +305,17 @@ a2a-tck を上げるとき:
 3. `A2A_TCK_REF` とこの節の版を同じ PR で変える
 
 google-adk や a2a-sdk を上げたときも、表の 3 要件が通るようになっていないかを、手元で外さずに回して確かめる。
+
+## 9. ファイルの扱い
+
+外から届いたファイルの URI（genai の `fileData`。A2A では `url` を持つファイルの Part）は、モデルへの要求に入れない。中身（A2A の bytes のファイル、genai の `inlineData`）は渡す。
+理由は、URI を渡すと、モデルの提供元が DAK の側の資格情報でその先を読みに行きうるから。呼び出し元には読めないファイルが、モデルに読まれうる。
+
+- **置き換え**: モデルへの要求を作る所で、URI をファイル名と MIME の 1 行の文字にする（`[file not loaded: name="…" mime="…". …]`。`agent/dak_agent/file_uris.py` の `FileUriPlugin`。プラグインを通らない作り直しの要求は `adaptive_agent.py` の `_regenerate_reply` が同じ関数を呼ぶ）。ツールの応答の `parts`（`functionResponse.parts`）の中の `fileData` は、文字にせず取り除く
+- **入口**: A2A の窓口に届いた URI、任せた相手（§7）が返した URI、セッションを作る要求の `events`、前から会話の履歴にあるものは、どれもこの置き換えを通る。会話の履歴は書き換えない
+- **`/run`・`/run_sse`**: `new_message` に `fileData` があると、置き換えではなく 400 で断り、`inlineData` で中身を送るよう返す（`agent/dak_agent/server.py` の `reject_refused_input`。入口の契約は [serverless.md](serverless.md) の「2 つの入口の契約」）
+- **DAK から相手へ渡る向き**: 変えない。任せるときに会話の中の URI が相手へ渡ることは防がない。相手がどう扱うかは相手の規則になる
+- **google-adk の `FileUriPolicy`**: google-adk 2.17 は、A2A の URI だけを既定で文字に置き換える。`/run` とセッションの `events` は残るので、上げた後もこの置き換えと 400 は要る
+- **文章の中の URL**: 対象外。モデルがツールで取りに行くかは、ツールの承認の規則が決める
+
+根拠: `agent/tests/test_file_uris.py`（`test_a2a_file_uri_becomes_text`、`test_uri_already_in_the_session_is_hidden`、`test_regenerated_reply_hides_the_uri`、`test_inline_data_is_kept`）、`agent/tests/test_server.py`（`test_run_refuses_a_file_uri`）、`tests/integration/test_a2a.py`（`test_file_uri_is_not_passed_to_the_model`、`test_file_uri_bytes_still_reach_the_model`）。

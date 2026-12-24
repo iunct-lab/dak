@@ -185,3 +185,43 @@ def test_caller_config_keys_still_accepted(client):
     r = client.post(_SESSION, json={"session_id": "s-config", "state": {"dak:instruction": "be brief"}})
     assert r.status_code == 200
     assert r.json()["state"]["dak:instruction"] == "be brief"
+
+
+_FILE_URI = "gs://someone-elses-bucket/x.pdf"
+
+
+def _run_body(message_key, part):
+    return {"app_name": "dak_agent", "user_id": "u", "session_id": "no-such-session",
+            message_key: {"role": "user", "parts": [{"text": "read it"}, part]}}
+
+
+@pytest.mark.parametrize("path", ["/run", "/run_sse"])
+@pytest.mark.parametrize("message_key", ["new_message", "newMessage"])
+@pytest.mark.parametrize("part", [
+    {"fileData": {"fileUri": _FILE_URI}},
+    {"file_data": {"file_uri": _FILE_URI}},
+    {"functionResponse": {"name": "f", "response": {}, "parts": [{"fileData": {"fileUri": _FILE_URI}}]}},
+    {"function_response": {"name": "f", "response": {}, "parts": [{"file_data": {"file_uri": _FILE_URI}}]}},
+])
+def test_run_refuses_a_file_uri(client, path, message_key, part):
+    r = client.post(path, json=_run_body(message_key, part))
+    assert r.status_code == 400
+    assert "inlineData" in r.json()["detail"]
+    assert _FILE_URI not in r.text
+
+
+@pytest.mark.parametrize("part", [
+    {"inlineData": {"mimeType": "text/plain", "data": "aGk="}},
+    {"functionResponse": {"name": "f", "response": {"fileData": _FILE_URI}}},
+    {"text": "hi", "fileData": None},
+])
+def test_run_file_uri_check_accepts_inline_data(client, part):
+    """Past the check, ADK answers for the session that does not exist: no model is called."""
+    r = client.post("/run", json=_run_body("new_message", part))
+    assert (r.status_code, "inlineData" in r.text) == (404, False), r.text
+
+
+@pytest.mark.parametrize("message", ["hi", {"parts": 1}, {"parts": ["hi"]}, {"parts": [{"functionResponse": "hi"}]}])
+def test_run_file_uri_check_leaves_a_wrong_shape_to_adk(client, message):
+    r = client.post("/run", json={"app_name": "dak_agent", "user_id": "u", "session_id": "s", "new_message": message})
+    assert r.status_code == 422

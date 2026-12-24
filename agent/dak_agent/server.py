@@ -17,7 +17,9 @@ The development API (ADK's Dev UI and `/dev/**`, FastAPI's `/docs` and
 `/openapi.json`) is served only with `DAK_DEV_API=1`.
 
 A middleware refuses (400) a session `state` / `state_delta` that sets a key DAK
-owns (`permission.owned_state_keys`), so a caller cannot pre-approve a tool.
+owns (`permission.owned_state_keys`), so a caller cannot pre-approve a tool, and
+a `fileData` (file URI) in the `new_message` of `/run` / `/run_sse`: a file is
+sent by content (`inlineData`).
 """
 import asyncio
 import json
@@ -96,13 +98,31 @@ def _caller_state(request: Request, body: object) -> object:
     return None
 
 
+def _values(node: object, *names: str) -> list:
+    """What `node` holds under either spelling of a key ADK accepts (null: nothing)."""
+    return [node[n] for n in names if node.get(n) is not None] if isinstance(node, dict) else []
+
+
+def _parts(node: object) -> list:
+    return [part for parts in _values(node, "parts") if isinstance(parts, list) for part in parts]
+
+
+def _has_file_uri(body: object) -> bool:
+    """A `fileData` part in `new_message`, also one inside a `functionResponse`."""
+    parts = [p for message in _values(body, "new_message", "newMessage") for p in _parts(message)]
+    parts += [inner for p in parts for response in _values(p, "function_response", "functionResponse")
+              for inner in _parts(response)]
+    return any(_values(p, "file_data", "fileData") for p in parts)
+
+
 @app.middleware("http")
-async def reject_owned_state(request: Request, call_next):
+async def reject_refused_input(request: Request, call_next):
     if request.method in ("POST", "PATCH"):
         try:
-            state = _caller_state(request, json.loads(await request.body()))
+            body = json.loads(await request.body())
         except ValueError:
-            state = None  # not JSON: ADK answers 422
+            body = None  # not JSON: ADK answers 422
+        state = _caller_state(request, body)
         if isinstance(state, dict):
             keys = owned_state_keys(state)
             if keys:
@@ -110,6 +130,10 @@ async def reject_owned_state(request: Request, call_next):
                     status_code=400,
                     content={"detail": f"state keys owned by DAK cannot be set by the caller: {keys}"},
                 )
+        if request.method == "POST" and request.url.path.rstrip("/") in ("/run", "/run_sse") and _has_file_uri(body):
+            return JSONResponse(status_code=400, content={"detail": (
+                "fileData (a file URI) is not accepted in new_message; send the file's content as inlineData"
+            )})
     return await call_next(request)
 
 

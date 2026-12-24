@@ -1,9 +1,10 @@
 import unittest
 from unittest.mock import patch, MagicMock
+from rich.console import Console
 from typer.testing import CliRunner
 
 from src.client import ApprovalError
-from src.main import app
+from src.main import _answer_approvals, app
 
 
 class TestCLICommands(unittest.TestCase):
@@ -89,6 +90,24 @@ class TestCLICommands(unittest.TestCase):
         self.assertEqual(result.exit_code, 0, result.stdout)
         mock_client.reply_approval.assert_called_once_with("fc_1", "s1", "reject")
         self.assertIn("Planned.", result.stdout)
+
+    def test_approval_panel_shows_markup_literally(self):
+        """The approval panel shows the tool name and arguments as they are, not as Rich markup."""
+        mock_client = MagicMock(session_id="s1")
+        mock_client.reply_approval.return_value = []
+        tool_name = "[red]a[/red][/oops]"
+        tool_args = {"command": "ls [red]a[/red] [/oops] :x:"}
+        # Wide enough that the panel does not wrap the strings.
+        console = Console(record=True, width=200)
+
+        with patch('src.main.console', console), patch('src.main.typer.confirm', return_value=False):
+            _answer_approvals(mock_client, {"status": "needs_approval", "tool_call": {
+                "tool_name": tool_name, "tool_args": tool_args, "tool_call_id": "fc_1"}})
+
+        output = console.export_text()
+        self.assertIn(tool_name, output)
+        self.assertIn(str(tool_args), output)
+        mock_client.reply_approval.assert_called_once_with("fc_1", "s1", "reject")
 
     @patch('src.main.AgentClient')
     def test_approvals_lists_another_clients_session(self, mock_client_class):
@@ -186,6 +205,47 @@ class TestCLICommands(unittest.TestCase):
 
         self.assertEqual(result.exit_code, 0, result.stdout)
         self.assertIn("Another approval is pending: fc_2", result.stdout)
+
+    @patch('src.main.AgentClient')
+    def test_approve_shows_the_next_approval_literally(self, mock_client_class):
+        """The next pending approval shows its tool name and ID as they are, not as Rich markup."""
+        tool_name = "[red]a[/red][/oops] :x:"
+        tool_call_id = "fc_[red]2[/red]:x:"
+        mock_client = MagicMock()
+        mock_client.reply_approval.return_value = {"status": "needs_approval", "tool_call": {
+            "tool_name": tool_name, "tool_args": {}, "tool_call_id": tool_call_id}}
+        mock_client_class.return_value = mock_client
+        console = Console(record=True, width=200)
+
+        with patch('src.main.console', console):
+            result = self.runner.invoke(app, ["approve", "fc_1", "-s", "s1"])
+
+        self.assertEqual(result.exit_code, 0, result.exception)
+        output = console.export_text()
+        self.assertIn(tool_name, output)
+        self.assertIn(tool_call_id, output)
+
+    @patch('src.main.AgentClient')
+    def test_approvals_shows_markup_literally(self, mock_client_class):
+        """The list shows what the server sent as it is, not as Rich markup or emoji codes."""
+        markup = "[red]a[/red] [/oops] :x:"
+        approval = {"id": f"fc_{markup}", "kind": "approval", "status": "pending",
+                    "tool_name": f"tool {markup}", "tool_args": {"command": f"ls {markup}"}}
+        question = {"id": "q_1", "kind": "question", "status": "pending",
+                    "questions": [f"Which {markup}?"], "context": f"Context {markup}"}
+        mock_client = MagicMock()
+        mock_client.list_approvals.return_value = [approval, question]
+        mock_client_class.return_value = mock_client
+        console = Console(record=True, width=200)
+
+        with patch('src.main.console', console):
+            result = self.runner.invoke(app, ["approvals", "-s", "s1"])
+
+        self.assertEqual(result.exit_code, 0, result.exception)
+        output = console.export_text()
+        for text in (approval["id"], approval["tool_name"], str(approval["tool_args"]),
+                     question["questions"][0], question["context"]):
+            self.assertIn(text, output)
 
     def test_approve_refuses_a_reason_without_reject(self):
         result = self.runner.invoke(app, ["approve", "fc_1", "-s", "s1", "--reason", "no"])

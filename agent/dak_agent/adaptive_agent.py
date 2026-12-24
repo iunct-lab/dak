@@ -19,7 +19,7 @@ from google.genai import types
 from pydantic import ConfigDict, Field, PrivateAttr
 import inspect
 
-from . import builtin_tools, call_config, mcp_files, plan_mode, remote_tools, skill_tools
+from . import builtin_tools, call_config, file_uris, mcp_files, plan_mode, remote_tools, skill_tools
 from .config import DEFAULT_SKILLS_DIR, get_litellm_model_name, load_agent_config
 from .errors import PaymentRequiredError
 from .harness import HarnessSettings, _result_text, lite_llm_for
@@ -993,7 +993,9 @@ class AdaptiveAgent(LlmAgent):
             types.Content(role="model", parts=[types.Part(text=text)]),
             types.Content(role="user", parts=[types.Part(text=prompt)]),
         ]
-        # This request passes no plugin: what FileUploadPlugin did to the turn's requests is done here.
+        # This request passes no plugin: what FileUriPlugin and FileUploadPlugin do to the turn's
+        # requests is done here.
+        contents = file_uris.hide_file_uris(contents)
         if callback_context.state.get(mcp_files.STATE_HIDDEN):
             contents = mcp_files.hide_attachments(contents, callback_context.session)
         model = live.canonical_model
