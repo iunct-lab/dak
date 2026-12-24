@@ -201,6 +201,6 @@ functionCall と functionResponse は同じ `id`（fake-LLM が付けた `call_�
 ## 6. Python の版と SDK の版
 
 - SDK は `agent-client-protocol` の 0.12 系（`>=0.12.1,<0.13`）を使う。2026-09 に 1.0.0rc1・rc2 が出ているが、リリース候補なので使わない。1.0 が出たら依存の更新（Dependabot と `dependency-triage`）で上げる
-- SDK は Python 3.10 以上を求めるので、`cli/pyproject.toml` の `requires-python` を `">=3.9"` から `">=3.10"` に上げる。Python 3.9 は 2025-10 に保守が終わっている
+- SDK は Python 3.10 以上を求めるので、`cli/pyproject.toml` の `requires-python` を `">=3.9"` から `">=3.10"` に上げる。Python 3.9 は 2025-10 に保守が終わっている。今の下限は `">=3.11"`。Python 3.10 は 2026-10 に保守が終わり（https://devguide.python.org/versions/ ）、typer も 0.29.2 から Python 3.11 以上を求めるので上げた（PyPI の `requires_python`）
 - CI の unit ジョブ（`.github/workflows/ci.yml`）は `astral-sh/setup-uv` で `uv sync` するだけで、Python の版を固定していない。uv は `requires-python` を満たす Python を選ぶので、下限を上げてもジョブの書き換えは要らない。統合テスト（`tests/integration/pyproject.toml`）はすでに `>=3.11`
 - ライセンス: SDK は Apache-2.0（DAK と同じ）。SDK の依存は pydantic（MIT）だけで、`cli/uv.lock` には今 pydantic が無いので、pydantic とその依存（pydantic-core など）も新しく入る。`docs/maintenance/license-policy.md` の検査は `uv lock` の後に通す

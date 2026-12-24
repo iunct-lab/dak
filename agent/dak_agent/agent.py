@@ -25,6 +25,7 @@ from .builtin_tools import make_builtin_tools
 from .config import get_litellm_model_name, load_agent_config, resolve_model_name, skills_dirs_from_env
 from .enforcer import ENFORCER_INSTRUCTION, enforcer_validator
 from .explorer import DELEGATION_INSTRUCTION, make_explorer_tool
+from .file_uris import FileUriPlugin
 from .harness import (
     ContextHarnessPlugin,
     HarnessSettings,
@@ -147,9 +148,10 @@ permission_plugin = PermissionPlugin(DEFAULT_RULES + load_rules(load_agent_confi
 app = App(
     name="dak_agent",
     root_agent=root_agent,
+    # FileUriPlugin before the harness keeps its copy of the request: the copy has no file URI.
     # FileUploadPlugin after the permission check (a file is looked up only for an allowed call)
     # and before ContextHarnessPlugin, which keeps a copy of the whole model request and cuts it.
-    plugins=[permission_plugin, FileUploadPlugin(mcp_url)] + (
+    plugins=[permission_plugin, FileUriPlugin(), FileUploadPlugin(mcp_url)] + (
         [ContextHarnessPlugin(harness_settings, formatted_model_name, peers_available=bool(a2a_sub_agents))]
         if use_harness else []),
     events_compaction_config=make_compaction_config(harness_settings, llm=model) if use_harness else None,

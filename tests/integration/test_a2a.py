@@ -241,3 +241,57 @@ def test_delegation_from_another_session_uses_another_context_id(agent_consumer,
     assert _peer_session_ids(agent_peer, second) == [second]
     # the second session's request did not carry the first session's conversation
     assert "Reply for the first session." not in json.dumps(fake_llm.requests("fake-peer")[-1]["messages"])
+
+
+PNG_1X1 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==")
+
+
+def _send_a2a_parts(fake_llm, parts, reply):
+    """One A2A 1.0 message of `parts`, answered by the scripted `reply`. Returns what the model
+    received, as one JSON string."""
+    from a2a.client import ClientConfig, create_client
+    from a2a.types import a2a_pb2 as pb
+
+    fake_llm.clear(MODEL)
+    fake_llm.script(MODEL, [fake_llm.text(reply)])
+
+    async def exchange():
+        async with httpx.AsyncClient(timeout=120.0) as http:
+            client = await create_client(A2A_RPC_URL, client_config=ClientConfig(streaming=False, httpx_client=http))
+            request = pb.SendMessageRequest(message=pb.Message(
+                message_id=uuid.uuid4().hex, role=pb.ROLE_USER, parts=parts))
+            try:
+                return [event async for event in client.send_message(request)]
+            finally:
+                await client.close()
+
+    events = asyncio.run(exchange())
+    texts = [part.text for event in events if event.HasField("task")
+             for artifact in event.task.artifacts for part in artifact.parts]
+    assert reply in texts, events
+    return json.dumps(fake_llm.requests(MODEL))
+
+
+def test_file_uri_is_not_passed_to_the_model(fake_llm):
+    """A file sent to the A2A endpoint as a URI reaches the model as its name and MIME type only
+    (docs/architecture/a2a.md §9)."""
+    from a2a.types import a2a_pb2 as pb
+
+    uri = f"https://files.example/secret-{uuid.uuid4().hex}.png"
+    sent = _send_a2a_parts(
+        fake_llm, [pb.Part(text="look"), pb.Part(url=uri, media_type="image/png", filename="chart.png")],
+        "Seen the file's name.")
+
+    assert uri not in sent, sent
+    assert json.dumps('[file not loaded: name="chart.png" mime="image/png".')[1:-1] in sent, sent
+
+
+def test_file_uri_bytes_still_reach_the_model(fake_llm):
+    """A file sent with its content is passed to the model as before."""
+    from a2a.types import a2a_pb2 as pb
+
+    sent = _send_a2a_parts(
+        fake_llm, [pb.Part(raw=PNG_1X1, media_type="image/png", filename="chart.png")], "Seen the image.")
+
+    assert f"data:image/png;base64,{base64.b64encode(PNG_1X1).decode()}" in sent, sent

@@ -7,6 +7,7 @@ from rich.prompt import Prompt
 from rich.live import Live
 from rich.spinner import Spinner
 from rich.table import Table
+from rich.text import Text
 from typing import Optional, List, Dict, Callable
 import time
 from prompt_toolkit import PromptSession
@@ -62,7 +63,7 @@ def _answer_approvals(client: AgentClient, response_data):
     while isinstance(response_data, dict) and response_data.get("status") == "needs_approval":
         tool_call = response_data.get("tool_call", {})
         console.print(Panel(
-            f"Tool: [bold cyan]{tool_call.get('tool_name')}[/bold cyan]\nArgs: {tool_call.get('tool_args')}",
+            Text.assemble("Tool: ", (str(tool_call.get("tool_name")), "bold cyan"), "\nArgs: ", str(tool_call.get("tool_args"))),
             title="[yellow]Approval Required[/yellow]",
             border_style="yellow"
         ))
@@ -354,14 +355,14 @@ def approvals(
         return
     # One block per item, not a table: the ID is what `dak-cli approve` takes and must not wrap
     for item in pending:
-        console.print(f"[bold]{escape(item.get('id') or '')}[/bold]  {item.get('kind')}  {item.get('status')}",
+        console.print(Text.assemble((item.get("id") or "", "bold"), f"  {item.get('kind')}  {item.get('status')}"),
                       soft_wrap=True)
         if item.get("kind") == "question":
             lines = [*(item.get("questions") or []), item.get("context", "")]
         else:
             lines = [f"{item.get('tool_name')} {item.get('tool_args') or {}}"]
         for line in filter(None, lines):
-            console.print(f"  {escape(str(line))}", soft_wrap=True)
+            console.print(Text(f"  {line}"), soft_wrap=True)
 
 
 @app.command()
@@ -395,8 +396,8 @@ def approve(
         raise typer.Exit(1)
     if isinstance(response_data, dict) and response_data.get("status") == "needs_approval":
         tool_call = response_data["tool_call"]
-        console.print(f"[yellow]Another approval is pending: {tool_call.get('tool_call_id')} "
-                      f"({tool_call.get('tool_name')})[/yellow]")
+        console.print(Text(f"Another approval is pending: {tool_call.get('tool_call_id')} "
+                           f"({tool_call.get('tool_name')})", style="yellow"))
         return
     response_text, function_outputs = _extract_response_text(response_data)
     output = "\n".join([*function_outputs, response_text] if response_text else function_outputs)
