@@ -95,10 +95,25 @@ def serve_one(api: str) -> None:
         logger.error("stream failed: %s", type(exc).__name__)
 
 
+def flush_spans() -> None:
+    """Send the spans still queued. Lambda freezes the process while it waits for the next
+    invocation, so the batch processor would send them only once that one arrives."""
+    try:
+        from opentelemetry import trace
+        from opentelemetry.sdk.trace import TracerProvider
+
+        provider = trace.get_tracer_provider()
+        if isinstance(provider, TracerProvider):
+            provider.force_flush()
+    except Exception as exc:  # telemetry must not end the loop
+        logger.warning("span flush failed: %s", type(exc).__name__)
+
+
 def main() -> None:
     api = os.environ["AWS_LAMBDA_RUNTIME_API"]
     while True:
         serve_one(api)
+        flush_spans()  # after the answer, so the caller does not wait for it
 
 
 if __name__ == "__main__":

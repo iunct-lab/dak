@@ -7,6 +7,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
 
 from dak_agent import lambda_handler, lambda_runtime
 
@@ -17,6 +19,7 @@ class _FakeRuntimeApi:
     def __init__(self, events):
         self.events = list(events)
         self.posts = []  # (path, headers, [chunks]) — one entry per POST
+        self.gets = 0
         self.chunk_seen = threading.Event()
         api = self
 
@@ -27,6 +30,7 @@ class _FakeRuntimeApi:
                 pass
 
             def do_GET(self):
+                api.gets += 1
                 body = json.dumps(api.events.pop(0)).encode()
                 self.send_response(200)
                 self.send_header("Lambda-Runtime-Aws-Request-Id", "req-1")
@@ -114,7 +118,8 @@ def test_a_stream_value_that_is_not_a_boolean_is_judged_by_stream(monkeypatch, r
     lambda_runtime.serve_one(api.address)
     for _, headers, chunks in api.posts:
         assert headers["Lambda-Runtime-Function-Response-Mode"] == "streaming"
-        assert [json.loads(c) for c in chunks] == [{"status": "failed", "error": "invalid_event"}]
+        [line] = [json.loads(c) for c in chunks]
+        assert len(line.pop("trace_id")) == 32 and line == {"status": "failed", "error": "invalid_event"}
 
 
 def test_handler_exception_is_posted_to_error_with_the_class_only(monkeypatch, runtime_api, caplog):
@@ -131,3 +136,33 @@ def test_handler_exception_is_posted_to_error_with_the_class_only(monkeypatch, r
     assert headers["Lambda-Runtime-Function-Error-Type"] == "ValueError"
     assert json.loads(b"".join(chunks)) == {"errorType": "ValueError", "errorMessage": "ValueError"}
     assert "my-message" not in caplog.text
+
+
+class _Stop(BaseException):
+    """Ends `main()`'s loop; not an Exception, so nothing there catches it."""
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_spans_are_flushed_after_the_answer(monkeypatch, runtime_api, stream):
+    api = runtime_api({"message": "hi", "stream": stream}, {"message": "hi", "stream": stream})
+    seen = []  # (answers posted, invocations taken) at each flush
+
+    def force_flush():
+        seen.append((len(api.posts), api.gets))
+        if len(seen) == 1:
+            raise RuntimeError("exporter is down")
+        raise _Stop
+
+    provider = TracerProvider()
+    monkeypatch.setattr(provider, "force_flush", force_flush)
+    monkeypatch.setattr(trace, "get_tracer_provider", lambda: provider)
+
+    async def fake_stream(event, context, write):
+        write(b'{"status": "succeeded"}\n')
+
+    monkeypatch.setattr(lambda_handler, "stream", fake_stream)
+    monkeypatch.setattr(lambda_handler, "handler", lambda e, c: {"status": "succeeded"})
+    monkeypatch.setenv("AWS_LAMBDA_RUNTIME_API", api.address)
+    with pytest.raises(_Stop):
+        lambda_runtime.main()
+    assert seen == [(1, 1), (2, 2)]

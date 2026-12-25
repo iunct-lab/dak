@@ -35,5 +35,8 @@ def test_one_turn_returns_output_matching_the_schema(fake_llm):
 def test_invalid_event_is_a_failed_result_without_calling_the_llm(fake_llm):
     fake_llm.clear(MODEL)
 
-    assert _invoke({"message": 1}) == {"status": "failed", "error": "invalid_event"}
+    result = _invoke({"message": 1})
+
+    assert len(result.pop("trace_id")) == 32
+    assert result == {"status": "failed", "error": "invalid_event"}
     assert fake_llm.requests(MODEL) == []
