@@ -5,19 +5,41 @@ request text out of logs. Recording `BaseLlm` as in
 import json
 import logging
 import os
+import re
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from google.genai import types
+from opentelemetry import trace
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from dak_agent import lambda_handler
+from dak_agent import lambda_handler, patches
 from dak_agent.skill_registry import SkillRegistry
+from test_otel_export import Sink
+
+_CALLER_TRACE = "4bf92f3577b34da6a3ce929d0e0e4736"
+_CALLER_SPAN = "00f067aa0ba902b7"
 
 
 @pytest.fixture(autouse=True)
 def no_remote_mcp_discovery():
     with patch("dak_agent.remote_tools.discover_remote_tools", AsyncMock(return_value={})):
         yield
+
+
+def _bare(result: dict) -> dict:
+    """`result` without its `trace_id`, which every call but `op: get` must have."""
+    assert re.fullmatch(r"[0-9a-f]{32}", result["trace_id"]) and result["trace_id"] != "0" * 32
+    return {k: v for k, v in result.items() if k != "trace_id"}
+
+
+def _traceparent(trace_id=_CALLER_TRACE, flags="01"):
+    return f"00-{trace_id}-{_CALLER_SPAN}-{flags}"
 
 
 def _llm(reply="hello back", error=None):
@@ -62,7 +84,7 @@ def _text(request) -> str:
 async def test_reply_is_returned_as_output(monkeypatch):
     llm, _ = _llm("hello back")
     _install(monkeypatch, llm)
-    assert await lambda_handler.run({"message": "hi"}) == {"status": "succeeded", "output": "hello back"}
+    assert _bare(await lambda_handler.run({"message": "hi"})) == {"status": "succeeded", "output": "hello back"}
 
 
 @pytest.mark.asyncio
@@ -101,7 +123,7 @@ async def test_owned_state_keys_are_refused_like_run(monkeypatch):
     llm, requests = _llm()
     _install(monkeypatch, llm)
     event = {"message": "hi", "state_delta": {"dak_permission_always_rules": ["*"]}}
-    assert await lambda_handler.run(event) == {"status": "failed", "error": "invalid_event"}
+    assert _bare(await lambda_handler.run(event)) == {"status": "failed", "error": "invalid_event"}
     assert requests == []
 
 
@@ -127,7 +149,7 @@ async def test_message_and_state_values_are_not_logged(monkeypatch, caplog):
     with caplog.at_level(logging.DEBUG):
         result = await lambda_handler.run(
             {"message": "my-message", "state_delta": {"dak:instruction": "my-instruction"}})
-    assert result == {"status": "failed", "error": "RuntimeError"}
+    assert _bare(result) == {"status": "failed", "error": "RuntimeError"}
     assert "my-message" not in caplog.text
     assert "my-instruction" not in caplog.text
 
@@ -138,7 +160,7 @@ async def test_message_and_state_values_are_not_logged(monkeypatch, caplog):
 async def test_invalid_event_does_not_call_the_llm(monkeypatch, event):
     llm, requests = _llm()
     _install(monkeypatch, llm)
-    assert await lambda_handler.run(event) == {"status": "failed", "error": "invalid_event"}
+    assert _bare(await lambda_handler.run(event)) == {"status": "failed", "error": "invalid_event"}
     assert requests == []
 
 
@@ -229,9 +251,9 @@ async def test_job_result_is_polled_with_get(monkeypatch, table):
     llm, _ = _llm("done")
     _install(monkeypatch, llm)
     event = {"message": "hi", "job_id": "j1"}
-    assert await lambda_handler.run(event, _Context()) == {"status": "succeeded", "output": "done"}
+    assert _bare(await lambda_handler.run(event, _Context())) == {"status": "succeeded", "output": "done"}
     got = await lambda_handler.run({"op": "get", "job_id": "j1"})
-    assert got == {"job_id": "j1", "status": "succeeded", "output": "done"}
+    assert _bare(got) == {"job_id": "j1", "status": "succeeded", "output": "done"}
     assert table.items[("J#j1", "JOB")]["expires_at"] > 0
 
 
@@ -241,7 +263,7 @@ async def test_same_job_id_twice_does_not_call_the_llm_again(monkeypatch, table)
     _install(monkeypatch, llm)
     await lambda_handler.run({"message": "hi", "job_id": "j1"}, _Context())
     again = await lambda_handler.run({"message": "hi", "job_id": "j1"}, _Context())
-    assert again == {"status": "failed", "error": "job_exists"}
+    assert _bare(again) == {"status": "failed", "error": "job_exists"}
     assert len(requests) == 1
 
 
@@ -266,7 +288,7 @@ async def test_job_without_table_is_not_configured(monkeypatch):
     llm, requests = _llm()
     _install(monkeypatch, llm)
     expected = {"status": "failed", "error": "table_not_configured"}
-    assert await lambda_handler.run({"message": "hi", "job_id": "j1"}, _Context()) == expected
+    assert _bare(await lambda_handler.run({"message": "hi", "job_id": "j1"}, _Context())) == expected
     assert await lambda_handler.run({"op": "get", "job_id": "j1"}) == expected
     assert requests == []
 
@@ -276,7 +298,7 @@ async def test_failed_turn_and_oversized_output_are_recorded(monkeypatch, table)
     llm, _ = _llm(error=RuntimeError("boom"))
     _install(monkeypatch, llm)
     await lambda_handler.run({"message": "hi", "job_id": "bad"}, _Context())
-    assert await lambda_handler.run({"op": "get", "job_id": "bad"}) == {
+    assert _bare(await lambda_handler.run({"op": "get", "job_id": "bad"})) == {
         "job_id": "bad", "status": "failed", "error": "RuntimeError"}
 
     llm, _ = _llm("x" * (lambda_handler.MAX_OUTPUT_BYTES + 1))
@@ -304,7 +326,7 @@ async def test_start_error_other_than_exists_is_a_failed_result(monkeypatch, tab
     llm, requests = _llm()
     _install(monkeypatch, llm)
     result = await lambda_handler.run({"message": "hi", "job_id": "j1"}, _Context())
-    assert result == {"status": "failed", "error": "ClientError"}
+    assert _bare(result) == {"status": "failed", "error": "ClientError"}
     assert requests == []
 
 
@@ -317,7 +339,7 @@ async def test_finish_error_is_a_failed_result_and_the_row_stays_running(monkeyp
     llm, _ = _llm()
     _install(monkeypatch, llm)
     result = await lambda_handler.run({"message": "hi", "job_id": "j1"}, _Context())
-    assert result == {"status": "failed", "error": "RuntimeError"}
+    assert _bare(result) == {"status": "failed", "error": "RuntimeError"}
     assert table.items[("J#j1", "JOB")]["status"] == "running"
 
 
@@ -361,7 +383,7 @@ async def test_second_turn_with_session_id_carries_the_first(monkeypatch, table)
     llm, requests = _llm("noted")
     _install(monkeypatch, llm)
     first = await lambda_handler.run({"message": "my name is Zorblat", "session_id": "s1"}, _Context())
-    assert first == {"status": "succeeded", "session_id": "s1", "output": "noted"}
+    assert _bare(first) == {"status": "succeeded", "session_id": "s1", "output": "noted"}
     await lambda_handler.run({"message": "what is my name?", "session_id": "s1"}, _Context())
     assert "Zorblat" in _text(requests[1]) and "noted" in _text(requests[1])
     assert not any(sk == "LOCK" for _, sk in table.items)  # released after each turn
@@ -402,7 +424,7 @@ async def test_confirmation_waits_and_once_runs_the_tool(monkeypatch, table):
 
     done = await lambda_handler.run({"op": "reply", "session_id": "s1", "approval_id": item["id"],
                                      "mode": "once"}, _Context())
-    assert done == {"status": "succeeded", "session_id": "s1", "output": "planned"}
+    assert _bare(done) == {"status": "succeeded", "session_id": "s1", "output": "planned"}
     assert len(_tool_results(table, "planner")) == 1
 
 
@@ -443,7 +465,7 @@ async def test_reply_is_judged_like_the_server(monkeypatch, table, reply, error)
                                         "state_delta": {"dak:tools": ["planner"]}}, _Context())
     reply = {k: waiting["pending"][0]["id"] if v == "ID" else v for k, v in reply.items()}
     result = await lambda_handler.run({"op": "reply", "session_id": "s1", **reply}, _Context())
-    assert result == {"status": "failed", "error": error}
+    assert _bare(result) == {"status": "failed", "error": error}
     assert len(requests) == 1
 
 
@@ -453,7 +475,7 @@ async def test_reply_to_an_unknown_session_is_not_found(monkeypatch, table):
     _install(monkeypatch, llm)
     result = await lambda_handler.run({"op": "reply", "session_id": "nope", "approval_id": "a",
                                        "mode": "once"}, _Context())
-    assert result == {"status": "failed", "error": "not_found"}
+    assert _bare(result) == {"status": "failed", "error": "not_found"}
     assert requests == [] and not any(pk.startswith("S#") and sk != "LOCK" for pk, sk in table.items)
 
 
@@ -465,7 +487,7 @@ async def test_held_lock_refuses_a_second_turn_without_calling_the_llm(monkeypat
     _install(monkeypatch, llm)
     key = lambda_handler._lock_key("dak_agent", "lambda", "s1")
     table.items[(key["pk"], key["sk"])] = {**key, "owner": "other", "lock_until": int(time.time()) + 60}
-    assert await lambda_handler.run({"message": "hi", "session_id": "s1"}, _Context()) == {
+    assert _bare(await lambda_handler.run({"message": "hi", "session_id": "s1"}, _Context())) == {
         "status": "failed", "error": "session_busy"}
     assert requests == []
     assert table.items[(key["pk"], key["sk"])]["owner"] == "other"
@@ -505,7 +527,7 @@ async def test_waiting_job_is_polled_with_its_pending_list(monkeypatch, table):
 async def test_invalid_session_event_does_not_touch_the_table(monkeypatch, table, event):
     llm, requests = _llm()
     _install(monkeypatch, llm)
-    assert await lambda_handler.run(event, _Context()) == {"status": "failed", "error": "invalid_event"}
+    assert _bare(await lambda_handler.run(event, _Context())) == {"status": "failed", "error": "invalid_event"}
     assert requests == [] and table.writes == 0
 
 
@@ -514,7 +536,7 @@ async def test_session_id_without_table_is_not_configured(monkeypatch):
     monkeypatch.delenv("DAK_TABLE", raising=False)
     llm, requests = _llm()
     _install(monkeypatch, llm)
-    assert await lambda_handler.run({"message": "hi", "session_id": "s1"}) == {
+    assert _bare(await lambda_handler.run({"message": "hi", "session_id": "s1"})) == {
         "status": "failed", "error": "table_not_configured"}
     assert requests == []
 
@@ -530,7 +552,7 @@ async def test_waiting_job_over_the_size_limit_counts_the_pending_list(monkeypat
     _install(monkeypatch, llm, tools=[FunctionTool(ask_question)])
     await lambda_handler.run({"message": "go", "session_id": "s1", "job_id": "j1",
                               "state_delta": {"dak:tools": ["ask_question"]}}, _Context())
-    assert await lambda_handler.run({"op": "get", "job_id": "j1"}) == {
+    assert _bare(await lambda_handler.run({"op": "get", "job_id": "j1"})) == {
         "job_id": "j1", "status": "failed", "error": "output_too_large", "session_id": "s1"}
 
 
@@ -542,7 +564,7 @@ async def test_failed_unlock_keeps_the_turns_result(monkeypatch, table):
     monkeypatch.setattr(table, "delete_item", no_delete)
     llm, _ = _llm("done")
     _install(monkeypatch, llm)
-    assert await lambda_handler.run({"message": "hi", "session_id": "s1"}, _Context()) == {
+    assert _bare(await lambda_handler.run({"message": "hi", "session_id": "s1"}, _Context())) == {
         "status": "succeeded", "session_id": "s1", "output": "done"}
 
 
@@ -609,7 +631,7 @@ async def test_attempt_answer_is_returned_as_output(monkeypatch):
     llm, _ = _scripted(_attempt("42"))
     _install(monkeypatch, llm, tools=[FunctionTool(attempt_answer)])
     result = await lambda_handler.run({"message": "the answer?", "state_delta": {"dak:tools": ["attempt_answer"]}})
-    assert result == {"status": "succeeded", "output": "42"}
+    assert _bare(result) == {"status": "succeeded", "output": "42"}
 
 
 @pytest.mark.asyncio
@@ -641,7 +663,7 @@ async def test_question_then_attempt_answer_returns_the_answer(monkeypatch, tabl
     [item] = waiting["pending"]
     done = await lambda_handler.run({"op": "reply", "session_id": "s1", "approval_id": item["id"],
                                      "answer": "the main branch"}, _Context())
-    assert done == {"status": "succeeded", "session_id": "s1", "output": "deploying main"}
+    assert _bare(done) == {"status": "succeeded", "session_id": "s1", "output": "deploying main"}
 
 
 @pytest.mark.asyncio
@@ -698,7 +720,7 @@ async def test_stream_writes_events_while_the_turn_runs_then_the_result(monkeypa
                                  "state_delta": {"dak:tools": ["lookup"]}},
                                 None, lambda data: lines.append(json.loads(data)))
 
-    assert lines[-1] == {"status": "succeeded", "output": "found it"}
+    assert _bare(lines[-1]) == {"status": "succeeded", "output": "found it"}
     events = [line["event"] for line in lines[:-1]]
     calls = [p["functionCall"]["name"] for e in events for p in e.get("content", {}).get("parts", [])
              if "functionCall" in p]
@@ -723,7 +745,7 @@ async def test_stream_waits_on_a_confirmation_and_the_reply_streams_too(monkeypa
 
     second = await _stream({"op": "reply", "session_id": "s1", "approval_id": item["id"],
                             "mode": "once", "stream": True}, _Context())
-    assert second[-1] == {"status": "succeeded", "session_id": "s1", "output": "planned"}
+    assert _bare(second[-1]) == {"status": "succeeded", "session_id": "s1", "output": "planned"}
     assert all("event" in line for line in second[:-1]) and len(second) > 1
     assert len(_tool_results(table, "planner")) == 1
 
@@ -738,7 +760,7 @@ async def test_stream_waits_on_a_confirmation_and_the_reply_streams_too(monkeypa
 async def test_stream_refuses_a_job_and_a_non_boolean_without_calling_the_llm(monkeypatch, table, event):
     llm, requests = _llm()
     _install(monkeypatch, llm)
-    assert await _stream(event, _Context()) == [{"status": "failed", "error": "invalid_event"}]
+    assert [_bare(line) for line in await _stream(event, _Context())] == [{"status": "failed", "error": "invalid_event"}]
     assert requests == [] and table.writes == 0
 
 
@@ -767,7 +789,7 @@ async def test_stream_asks_the_model_to_stream_and_writes_partial_text(monkeypat
     texts = [(e["event"].get("partial", False), e["event"]["content"]["parts"][0]["text"])
              for e in lines[:-1] if "content" in e["event"]]
     assert texts == [(True, "hel"), (False, "hello")]
-    assert lines[-1] == {"status": "succeeded", "output": "hello"}
+    assert _bare(lines[-1]) == {"status": "succeeded", "output": "hello"}
     assert (await lambda_handler.run({"message": "hi"}))["output"] == "hello" and asked[-1] is False
 
 
@@ -815,7 +837,7 @@ async def test_an_answer_to_a_question_carries_attachments(monkeypatch, table):
 async def test_attachment_other_than_text_or_inline_data_is_refused(monkeypatch, parts):
     llm, requests = _llm()
     _install(monkeypatch, llm)
-    assert await lambda_handler.run({"message": "hi", "parts": parts}) == {
+    assert _bare(await lambda_handler.run({"message": "hi", "parts": parts})) == {
         "status": "failed", "error": "invalid_event"}
     assert requests == []
 
@@ -827,8 +849,8 @@ async def test_attachment_values_are_not_logged(monkeypatch, caplog):
     with caplog.at_level(logging.DEBUG):
         result = await lambda_handler.run({"message": "hi", "parts": [{"text": "my-attachment"}]})
         refused = await lambda_handler.run({"message": "hi", "parts": [{"text": "my-other", "x": 1}]})
-    assert result == {"status": "failed", "error": "RuntimeError"}
-    assert refused == {"status": "failed", "error": "invalid_event"}
+    assert _bare(result) == {"status": "failed", "error": "RuntimeError"}
+    assert _bare(refused) == {"status": "failed", "error": "invalid_event"}
     assert "my-attachment" not in caplog.text and "my-other" not in caplog.text
 
 
@@ -842,7 +864,7 @@ async def test_a_confirmation_reply_with_attachments_is_refused(monkeypatch, tab
     waiting = await lambda_handler.run({"message": "go", "session_id": "s1",
                                         "state_delta": {"dak:tools": ["planner"]}}, _Context())
     reply = {"op": "reply", "session_id": "s1", "mode": "once", "approval_id": waiting["pending"][0]["id"]}
-    assert await lambda_handler.run({**reply, "parts": _ATTACHMENTS[:1]}, _Context()) == {
+    assert _bare(await lambda_handler.run({**reply, "parts": _ATTACHMENTS[:1]}, _Context())) == {
         "status": "failed", "error": "invalid_event"}
     assert len(requests) == 1 and _tool_results(table, "planner") == []
     assert (await lambda_handler.run(reply, _Context()))["status"] == "succeeded"  # still pending
@@ -857,7 +879,7 @@ async def test_an_attachment_too_large_for_the_session_table_is_named(monkeypatc
     big = base64.b64encode(b"x" * 400_000).decode()
     result = await lambda_handler.run({"message": "hi", "session_id": "s1",
                                        "parts": [{"inlineData": {"mimeType": "image/png", "data": big}}]}, _Context())
-    assert result == {"status": "failed", "error": "event_too_large"}
+    assert _bare(result) == {"status": "failed", "error": "event_too_large"}
     assert requests == []
 
 
@@ -918,7 +940,7 @@ async def test_caller_mcp_gets_the_authorization_header_and_nothing_keeps_it(mon
         result = await lambda_handler.run({"message": "echo hi", "session_id": "s1",
                                            "mcp_servers": [{"url": url, "headers": {"Authorization": _TOKEN}}]},
                                           _Context())
-    assert result == {"status": "succeeded", "session_id": "s1", "output": "done"}
+    assert _bare(result) == {"status": "succeeded", "session_id": "s1", "output": "done"}
     assert len(_tool_results(table, "echo")) == 1
     assert seen and set(seen) == {_TOKEN}  # the probe and the tool call
     assert "test-token" not in json.dumps(list(table.items.values()), default=str)
@@ -978,7 +1000,7 @@ async def test_caller_mcp_outside_the_allow_list_does_not_call_the_llm(monkeypat
 async def test_malformed_mcp_servers_are_an_invalid_event(monkeypatch, extra):
     llm, requests = _llm()
     _install(monkeypatch, llm)
-    assert await lambda_handler.run({"message": "hi", **extra}) == {"status": "failed", "error": "invalid_event"}
+    assert _bare(await lambda_handler.run({"message": "hi", **extra})) == {"status": "failed", "error": "invalid_event"}
     assert requests == []
 
 
@@ -1062,7 +1084,7 @@ async def test_a_failing_app_start_is_a_structured_failure_and_leaves_no_header_
     monkeypatch.setattr(lambda_handler, "_app", boom)
     result = await lambda_handler.run({"message": "hi", "mcp_servers": [
         {"url": "http://127.0.0.1/mcp", "headers": {"Authorization": _TOKEN}}]})
-    assert result == {"status": "failed", "error": "RuntimeError"}
+    assert _bare(result) == {"status": "failed", "error": "RuntimeError"}
     assert CALLER_MCP_HEADERS.get() == {}
 
 
@@ -1131,7 +1153,7 @@ async def test_unreadable_parameter_fails_without_calling_the_llm(monkeypatch, c
     _install(monkeypatch, llm)
     with caplog.at_level(logging.DEBUG):
         result = await lambda_handler.run({"message": "hi"})
-    assert result == {"status": "failed", "error": "RuntimeError"}
+    assert _bare(result) == {"status": "failed", "error": "RuntimeError"}
     assert requests == []
 
 
@@ -1143,3 +1165,139 @@ async def test_key_value_is_not_logged(monkeypatch, caplog, ssm):
     with caplog.at_level(logging.DEBUG):
         await lambda_handler.run({"message": "hi"})
     assert "the-key-value" not in caplog.text
+
+
+@pytest.fixture(scope="module")
+def span_exporter():
+    patches.setup_telemetry()  # the provider must be the SDK's before a processor is added
+    exporter = InMemorySpanExporter()
+    trace.get_tracer_provider().add_span_processor(SimpleSpanProcessor(exporter))
+    return exporter
+
+
+@pytest.mark.asyncio
+async def test_traceparent_is_the_parent_of_the_turn(monkeypatch, span_exporter):
+    llm, _ = _llm()
+    _install(monkeypatch, llm)
+    span_exporter.clear()
+    result = await lambda_handler.run({"message": "hi", "traceparent": _traceparent()})
+    assert result["status"] == "succeeded" and result["trace_id"] == _CALLER_TRACE
+    spans = span_exporter.get_finished_spans()
+    [request] = [s for s in spans if s.name == "dak.request"]
+    assert format(request.parent.span_id, "016x") == _CALLER_SPAN and request.parent.is_remote
+    [invoke] = [s for s in spans if s.name.startswith("invoke_agent")]
+    assert {format(s.context.trace_id, "032x") for s in (request, invoke)} == {_CALLER_TRACE}
+
+
+@pytest.mark.asyncio
+async def test_missing_or_broken_traceparent_gets_a_new_id(monkeypatch):
+    llm, _ = _llm()
+    _install(monkeypatch, llm)
+    events = [{"message": "hi"}] + [{"message": "hi", "traceparent": v}
+                                    for v in ("zz", 5, {"traceparent": _traceparent()})]
+    results = [await lambda_handler.run(e) for e in events]
+    assert [_bare(r) for r in results] == [{"status": "succeeded", "output": "hello back"}] * 4
+    assert len({r["trace_id"] for r in results} - {_CALLER_TRACE}) == 4
+
+
+@pytest.mark.asyncio
+async def test_stream_last_line_has_the_trace_id(monkeypatch, table):
+    llm, _ = _llm()
+    _install(monkeypatch, llm)
+    event = {"message": "hi", "stream": True, "traceparent": _traceparent()}
+    assert (await _stream(event, _Context()))[-1]["trace_id"] == _CALLER_TRACE
+    [refused] = await _stream({**event, "job_id": "j1"}, _Context())
+    assert refused == {"status": "failed", "error": "invalid_event", "trace_id": _CALLER_TRACE}
+
+
+@pytest.mark.asyncio
+async def test_job_keeps_its_trace_id(monkeypatch, table):
+    llm, _ = _llm("done")
+    _install(monkeypatch, llm)
+    event = {"message": "hi", "job_id": "j1", "traceparent": _traceparent()}
+    get = {"op": "get", "job_id": "j1"}
+    with monkeypatch.context() as m:
+        m.setattr(lambda_handler, "_finish_job", lambda *_: None)  # the row stays `running`
+        await lambda_handler.run(event, _Context())
+    assert await lambda_handler.run(get) == {"job_id": "j1", "status": "running", "trace_id": _CALLER_TRACE}
+    table.items[("J#j1", "JOB")]["deadline"] = int(time.time()) - 1
+    assert await lambda_handler.run(get) == {"job_id": "j1", "status": "timed_out", "trace_id": _CALLER_TRACE}
+
+    await lambda_handler.run({**event, "job_id": "j2"}, _Context())
+    again = await lambda_handler.run({"message": "hi", "job_id": "j2"}, _Context())
+    assert _bare(again) == {"status": "failed", "error": "job_exists"} and again["trace_id"] != _CALLER_TRACE
+    assert await lambda_handler.run({**get, "job_id": "j2"}) == {
+        "job_id": "j2", "status": "succeeded", "output": "done", "trace_id": _CALLER_TRACE}
+
+
+@pytest.mark.asyncio
+async def test_failed_turn_log_line_has_the_trace_id(monkeypatch, caplog):
+    llm, _ = _llm(error=RuntimeError("boom"))
+    _install(monkeypatch, llm)
+    result = await lambda_handler.run({"message": "hi", "traceparent": _traceparent()})
+    assert result == {"status": "failed", "error": "RuntimeError", "trace_id": _CALLER_TRACE}
+    assert f"turn failed: RuntimeError trace_id={_CALLER_TRACE}" in caplog.messages
+
+
+# The real handler, `setup_telemetry`, agent and runtime flush, in the order of a first call;
+# only the model is fake.
+_HANDLER_CODE = """
+import sys
+from google.adk.models.lite_llm import LiteLlm
+from google.adk.models.llm_response import LlmResponse
+from google.genai import types
+
+async def fake(self, llm_request, stream=False):
+    yield LlmResponse(content=types.Content(role="model", parts=[types.Part(text="ok")]))
+
+LiteLlm.generate_content_async = fake
+from dak_agent import lambda_handler, lambda_runtime
+
+trace_id, flags, times = sys.argv[1], sys.argv[2], int(sys.argv[3])
+for _ in range(times):
+    result = lambda_handler.handler({"message": "hi", "traceparent": f"00-{trace_id}-%s-{flags}"})
+    assert result["status"] == "succeeded" and result["trace_id"] == trace_id, result
+lambda_runtime.flush_spans()
+""" % _CALLER_SPAN
+
+
+def _handler_spans(flags="01", trace_id=_CALLER_TRACE, times=1, langfuse=False, **env):
+    """Call the handler in its own process; the names of the spans the sink got, and its paths."""
+    sink = Sink()
+    base = {k: v for k, v in os.environ.items() if not k.startswith(("LANGFUSE_", "OTEL_", "ADK_", "DAK_"))}
+    base["MCP_SERVER_URL"] = "http://127.0.0.1:1/mcp"
+    if langfuse:
+        base.update(LANGFUSE_PUBLIC_KEY="pk-lf-dummy", LANGFUSE_SECRET_KEY="sk-lf-dummy", LANGFUSE_BASE_URL=sink.url)
+    else:
+        base.update(OTEL_EXPORTER_OTLP_ENDPOINT=sink.url, OTEL_EXPORTER_OTLP_PROTOCOL="http/protobuf")
+    base.update(env)
+    try:
+        subprocess.run([sys.executable, "-c", _HANDLER_CODE, trace_id, flags, str(times)],
+                       capture_output=True, text=True, check=True, env=base, timeout=120)
+    finally:
+        sink.close()
+    return [s["name"] for s in sink.spans], sink.paths
+
+
+def test_unsampled_flag_reaches_the_sink():
+    names, _ = _handler_spans(flags="00")
+    assert names.count("dak.request") == 1
+    assert [n for n in names if n.startswith("invoke_agent")]
+
+
+def test_caller_cannot_change_the_rate():
+    """At a rate of 0 a sampled flag records nothing; at 0.5 an ID the ratio sampler would
+    always drop is still recorded some of the time, so the caller's ID decides nothing."""
+    ratio = {"OTEL_TRACES_SAMPLER": "parentbased_traceidratio"}
+    cases = [
+        dict(flags="01", OTEL_TRACES_SAMPLER_ARG="0", **ratio),
+        dict(flags="00", OTEL_TRACES_SAMPLER_ARG="0", **ratio),
+        dict(flags="01", langfuse=True, LANGFUSE_SAMPLE_RATE="0"),
+        dict(flags="00", langfuse=True, LANGFUSE_SAMPLE_RATE="0"),
+        dict(trace_id="4bf92f3577b34da6ffffffffffffffff", times=40, OTEL_TRACES_SAMPLER_ARG="0.5", **ratio),
+    ]
+    with ThreadPoolExecutor(3) as pool:
+        *nothing, half = pool.map(lambda case: _handler_spans(**case), cases)
+    assert [names for names, _ in nothing] == [[]] * 4
+    assert all(paths for _, paths in nothing[2:])  # LangFuse did talk to the sink: it was configured
+    assert 0 < half[0].count("dak.request") < 40

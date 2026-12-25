@@ -114,6 +114,24 @@ def ensure_tracer_provider() -> None:
         logger.warning(f"[OTel] Skipping OTLP export: {type(e).__name__} - {e}")
     if not isinstance(trace.get_tracer_provider(), TracerProvider):
         trace.set_tracer_provider(TracerProvider())
+    _follow_the_parent(trace.get_tracer_provider())
+
+
+def _follow_the_parent(provider) -> None:
+    """Wrap the provider's sampler in `ParentBased`, so a span follows its parent's decision.
+
+    A ratio sampler alone (`OTEL_TRACES_SAMPLER=traceidratio`, LangFuse's
+    `LANGFUSE_SAMPLE_RATE`) decides by the trace ID, which a caller's `traceparent`
+    chooses (`trace_context.caller_context`). A request with no parent is sampled as before."""
+    from opentelemetry.sdk.trace.sampling import ParentBased
+
+    if isinstance(provider.sampler, ParentBased):
+        return
+    provider.sampler = ParentBased(provider.sampler)
+    # A tracer copies the sampler when it is made, and LangFuse makes its own before this
+    # runs; the SDK has no public way to reach them.
+    for tracer in list(provider._tracers.values()):
+        tracer.sampler = provider.sampler
 
 
 def _langfuse_configured() -> bool:
@@ -135,8 +153,12 @@ def _install_otlp_provider() -> None:
         maybe_set_otel_providers()
 
 
+@functools.cache
 def setup_telemetry() -> None:
-    """Export spans over OTLP if configured; instrument google-adk for LangFuse if its keys are set."""
+    """Export spans over OTLP if configured; instrument google-adk for LangFuse if its keys are set.
+
+    Once per process: the Lambda entry point calls it on every invocation, and before
+    `agent.py` does; a second run would instrument and check the LangFuse keys again."""
     try:
         _install_otlp_provider()
     except Exception as e:

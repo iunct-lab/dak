@@ -11,7 +11,8 @@ Nothing is stored here. The routes read the session and resume it through
 ADK's own REST routes (`GET /apps/.../sessions/...`, `POST /run`), called
 in-process, so any client that answers gets the same result.
 
-Every request is logged as one `request` line (`request_log.py`).
+Every request is logged as one `request` line (`request_log.py`), joins the caller's
+`traceparent` and answers with `X-DAK-Trace-Id` (`trace_context.py`).
 
 The development API (ADK's Dev UI and `/dev/**`, FastAPI's `/docs` and
 `/openapi.json`) is served only with `DAK_DEV_API=1`.
@@ -31,12 +32,12 @@ from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from google.adk.cli.fast_api import get_fast_api_app
 from opentelemetry import trace
 from pydantic import BaseModel
 
-from . import agent_card, approvals, config, patches, request_log
+from . import agent_card, approvals, config, patches, request_log, trace_context
 from .permission import owned_state_keys
 
 # The directory holding `dak_agent/` (what `adk web` got as its working directory).
@@ -275,12 +276,18 @@ async def log_request(request: Request, call_next):
     fields = request_log.request_fields(path, request.query_params, body)
     fields.update(client=request.client.host if request.client else "-", method=request.method, path=path)
     started = time.monotonic()
-    # Nothing extracts the caller's `traceparent`, so a caller cannot pick the ID the lines are matched by.
-    with trace.get_tracer(__name__).start_as_current_span("dak.request") as span:
+    # A caller's `traceparent` puts the request in the caller's trace, so the ID on the lines can
+    # be the caller's choice; whether it is recorded is not (trace_context.py). The in-process
+    # `/run` of a reply sends none and stays a child of the outer request.
+    carrier = {name: request.headers[name] for name in ("traceparent", "tracestate") if name in request.headers}
+    context = trace_context.caller_context(carrier)
+    with trace.get_tracer(__name__).start_as_current_span("dak.request", context=context) as span:
         trace_id = span.get_span_context().trace_id
         fields["trace_id"] = format(trace_id, "032x") if trace_id else "-"
+        request.state.trace_id = fields["trace_id"]
         try:
             response = await call_next(request)
+            response.headers[trace_context.TRACE_ID_HEADER] = fields["trace_id"]
             fields["status"] = response.status_code
         except Exception:
             fields["status"] = 500
@@ -289,3 +296,12 @@ async def log_request(request: Request, call_next):
             fields["ms"] = int((time.monotonic() - started) * 1000)
             request_log.logger.info(request_log.format_line(fields))
     return response
+
+
+@app.exception_handler(Exception)
+async def internal_server_error(request: Request, exc: Exception):
+    """The 500 of an unhandled exception is made outside `log_request`, so it gets the trace
+    ID header here. Starlette raises the exception again, so uvicorn still logs the traceback."""
+    trace_id = getattr(request.state, "trace_id", None)
+    headers = {trace_context.TRACE_ID_HEADER: trace_id} if trace_id else None
+    return PlainTextResponse("Internal Server Error", status_code=500, headers=headers)

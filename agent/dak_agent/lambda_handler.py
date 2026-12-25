@@ -1,7 +1,8 @@
 """Lambda entry point: one turn per invocation, no HTTP server.
 
 Event: {"message": "<text>", "parts": [<genai Part: text | inline_data>]?,
-        "state_delta": {"dak:...": ...}, "job_id": "<id>"?, "session_id": "<id>"?, "user_id": "<id>"?}
+        "state_delta": {"dak:...": ...}, "job_id": "<id>"?, "session_id": "<id>"?, "user_id": "<id>"?,
+        "traceparent": "<W3C Trace Context>"?}
 (`parts` are attachments, sent after the message, as /run_sse's new_message.parts.)
 "mcp_servers": [{"url", "type"?, "headers"?: {"Authorization": ...}}] (also on a
 reply) are the caller's MCP servers for this call: `dak:tools` gets the url and
@@ -11,11 +12,15 @@ the logs or a result.
 Result: {"status": "succeeded", "output": "<final text>"}
      (a turn that ends with `attempt_answer` returns its `answer` as the output)
      or {"status": "failed", "error": "<class name | invalid_event | ...>"}
+Each of these also has "trace_id": the call's `dak.request` span is a child of the
+event's `traceparent` (trace_context.py), so it is in the caller's trace; without a
+usable one DAK starts a new trace, and nothing is refused for it.
 
 With a `job_id` the call is a job: its state and result are kept in the DynamoDB
 table `DAK_TABLE` (pk `J#<job_id>`, sk `JOB`, expires after a day), so an async
 (Event) caller can poll with {"op": "get", "job_id": "<id>"}. The status is one of
-running | succeeded | waiting | failed | timed_out | not_found.
+running | succeeded | waiting | failed | timed_out | not_found, and `trace_id` is
+the one of the call that started the job (`op: get` opens no span).
 
 Without a `session_id` each call runs in a throwaway InMemory session and writes
 nothing. With one, the session (history, state, pending approvals and questions)
@@ -36,6 +41,7 @@ Only the standard library is imported at module level: `dak_agent.agent` (teleme
 Langfuse auth check, wallets) loads on the first call, not in Lambda's 10 s Init.
 """
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -144,7 +150,7 @@ def _get_job(job_id) -> dict:
     if status == "running" and item.get("deadline", now + 1) < now:
         status = "timed_out"  # the Lambda was stopped by its timeout
     result = {"job_id": job_id, "status": status}
-    for key in ("output", "error", "session_id", "observation"):
+    for key in ("output", "error", "session_id", "observation", "trace_id"):
         if key in item:
             result[key] = item[key]
     if "pending" in item:
@@ -152,13 +158,13 @@ def _get_job(job_id) -> dict:
     return result
 
 
-def _start_job(table, job_id: str, context) -> bool:
+def _start_job(table, job_id: str, context, trace_id: str) -> bool:
     from botocore.exceptions import ClientError
     now = time.time()
     remaining_ms = context.get_remaining_time_in_millis() if context else 15 * 60 * 1000
     try:
         table.put_item(
-            Item={**_job_key(job_id), "status": "running", "started_at": int(now),
+            Item={**_job_key(job_id), "status": "running", "started_at": int(now), "trace_id": trace_id,
                   "deadline": int(now + remaining_ms / 1000), "expires_at": int(now + JOB_TTL_SECONDS)},
             ConditionExpression="attribute_not_exists(pk)",
         )
@@ -184,9 +190,27 @@ def _finish_job(table, job_id: str, result: dict) -> None:
     )
 
 
+@contextlib.contextmanager
+def _request_span(event):
+    """The `dak.request` span of one call, a child of the event's `traceparent`; yields its trace ID."""
+    from opentelemetry import trace
+    from . import patches, trace_context
+
+    patches.setup_telemetry()  # before the span: OTLP and LangFuse providers are made here
+    header = event.get("traceparent") if isinstance(event, dict) else None
+    parent = trace_context.caller_context({"traceparent": header}) if isinstance(header, str) else None
+    with trace.get_tracer(__name__).start_as_current_span("dak.request", context=parent) as span:
+        yield format(span.get_span_context().trace_id, "032x")
+
+
 async def run(event, context=None, emit=None) -> dict:
     if isinstance(event, dict) and event.get("op") == "get":
         return _get_job(event.get("job_id"))
+    with _request_span(event) as trace_id:
+        return {**await _run(event, context, emit, trace_id), "trace_id": trace_id}
+
+
+async def _run(event, context, emit, trace_id: str) -> dict:
     job_id = event.get("job_id") if isinstance(event, dict) else None
     if job_id is not None and (not isinstance(job_id, str) or not job_id):
         return {"status": "failed", "error": "invalid_event"}
@@ -198,7 +222,7 @@ async def run(event, context=None, emit=None) -> dict:
     if event.get("op") != "reply" and not isinstance(event.get("message"), str):
         return {"status": "failed", "error": "invalid_event"}
     try:
-        started = _start_job(table, job_id, context)
+        started = _start_job(table, job_id, context, trace_id)
     except Exception as exc:
         logger.error("job start failed: %s", type(exc).__name__)
         return {"status": "failed", "error": type(exc).__name__}
@@ -257,7 +281,9 @@ async def _turn(event, context=None, emit=None) -> dict:
             return await _throwaway_turn(_with(parts, {"parts": [{"text": message}]}), state_delta, emit)
         return await _session_turn(event, parts, user_id, session_id.strip(), state_delta, context, emit)
     except Exception as exc:  # the message may contain the request text: log the class only
-        logger.error("turn failed: %s", type(exc).__name__)
+        from opentelemetry import trace
+        logger.error("turn failed: %s trace_id=%032x", type(exc).__name__,
+                     trace.get_current_span().get_span_context().trace_id)
         if isinstance(exc, ValueError) and str(exc) == "event_too_large":  # a kept event is one table item
             return {"status": "failed", "error": "event_too_large"}
         return {"status": "failed", "error": type(exc).__name__}
@@ -460,7 +486,8 @@ async def stream(event, context, write) -> None:
     then the result of `run()` as the last line."""
     if (not isinstance(event, dict) or event.get("stream") is not True
             or event.get("job_id") is not None):  # an Event call's response is dropped
-        write(_line({"status": "failed", "error": "invalid_event"}))
+        with _request_span(event) as trace_id:
+            write(_line({"status": "failed", "error": "invalid_event", "trace_id": trace_id}))
         return
     write(_line(await run(event, context, emit=lambda e: write(_line({"event": e})))))
 
