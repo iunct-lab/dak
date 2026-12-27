@@ -1,6 +1,6 @@
 # クラウドモデルでの実LLMスモーク（Bedrock）を CI に入れるかの材料
 
-> **2026-10-17 に `nightly-eval.yml` と IAM ロール `dak-cloud-eval-bedrock`（と変数・environment）を消した。** この文書は当時の調査と実行の記録で、「手動で回す」の手順は今は動かない。
+> **2026-10-17 に `nightly-eval.yml` とクラウドの評価に使った IAM ロール（と変数・environment）を消した。** この文書は当時の調査と実行の記録で、「手動で回す」の手順は今は動かない。
 
 夜間の Ollama（当時の `nightly-eval.yml`）と同じスモーク（`tests/integration/test_smoke_real_llm.py` の 4 件）を、
 Bedrock 上のクラウドモデルで手動実行するときの費用・認証・頻度を比べる。

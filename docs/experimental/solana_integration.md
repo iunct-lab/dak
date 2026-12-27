@@ -1,18 +1,23 @@
-# Solana Integration for AP2/x402 Protocol
+# Solana Integration for DAK's Payment Flow
 
-This module integrates **Solana blockchain** into the Decentralized Agent Kit for an experimental, custom payment flow modelled on AP2 and x402. It is not a compliant implementation of either standard.
+This module integrates **Solana blockchain** into the Decentralized Agent Kit for an experimental payment flow of DAK's own. The flow takes ideas from Google's AP2 (Agent Payments Protocol) and from x402, but it is **not compliant** with either standard. The environment variable `ENABLE_AP2_PROTOCOL` keeps its name. The `x402` skill (`pay_x402`) is separate from this flow ([docs/design/x402.md](../design/x402.md)).
 
 ## Key Difference: LLM Decides Payments
 
-Unlike auto-payment systems, this implementation follows AP2 principles:
+A paid tool does not take money: it returns a "Payment Required" observation, and the model **decides** whether to call `send_sol_payment`. DAK's code does not pay by itself.
 
-> **"Verifiable Intent, Not Inferred Action"**
+That does **not** mean a person confirms the payment:
 
-The LLM receives payment requests and **decides** whether to pay based on:
-- User consent
-- Intent Mandate (pre-authorized conditions)
+- The default permission rules (`DEFAULT_RULES` in `agent/dak_agent/permission.py`) let the local tool `send_sol_payment` run **without confirmation**.
+- `docker-compose.demo.yml` instructs the consumer agent (`AGENT_INSTRUCTION`) to pay without asking, and the demo provider's `premium_service` skill tells its model not to ask the user for payment.
+- With the default `SOLANA_USE_MOCK=true` the wallet moves no real money. With `SOLANA_USE_MOCK=false`, the same call sends a real transfer on `SOLANA_NETWORK`.
 
-**No automatic payment occurs.**
+Before paying with a real key, add a gate:
+
+- **Ask a person**: an `ask` rule under `permissions:` in `agent/agent_config.yaml`, for example `- {source: local, tool: send_sol_payment, action: ask}`. The rule matches the tool, not the recipient or the amount, so answering `always` approves every later `send_sol_payment` in that session.
+- **Limit what can be paid**: `ENABLE_PAYMENT_INTENT_CHECK=true` ([Payment Intent Check](#payment-intent-check-optional)). It blocks a payment outside the user's signed limits. It does not ask for confirmation: a payment inside the limits runs.
+
+`SOLANA_USE_MOCK` and both gates above are about `send_sol_payment`. `pay_x402` is not affected by mock mode; it signs only requirements that name Solana devnet, and the default permission rules ask before every call (an operator rule that allows it removes that confirmation).
 
 ---
 
@@ -92,8 +97,8 @@ The user can sign the limits of what the agent may pay — "at most this much",
 "only to these addresses" — and DAK refuses any `send_sol_payment` outside them
 **before the transfer runs**. The intent is a Verifiable Intent v0.1 L2 SD-JWT
 narrowed to DAK's profile. What is checked, where DAK deliberately differs from
-the spec, and how DAK's payment flow ("AP2" in this repository: Agent-to-Agent
-Payment Protocol) differs from Google's AP2 (Agent Payments Protocol) are in
+the spec, and how DAK's payment flow differs from Google's AP2 (Agent Payments
+Protocol) are in
 [docs/design/verifiable_intent.md](../design/verifiable_intent.md).
 
 ```bash

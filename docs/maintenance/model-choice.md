@@ -52,13 +52,15 @@ Gemini の無料枠に収まれば $0 だが、回数制限が未確認なので
 
 鍵の値はファイルにもコマンドの履歴にも残さない（`gh secret set` は値を標準入力から読む）。手元のシェルの環境変数を使うので、1〜4 は同じシェルで続けて行う。
 
+鍵はコマンドの引数にも展開しない（実行中のプロセスの引数は `ps` で読めるため、確かめの `curl` にはヘッダを標準入力から渡す。`printf` はシェルの組み込みで、引数を持つプロセスを作らない）。
+
 1. 今の値を控える: `gh variable get MAINT_LLM_BASE_URL`、`gh variable get MAINT_LLM_MODEL`、`gh variable get MAINT_ASSESSOR`（無ければ「無し」と控える）。secret は読み出せないので、元の鍵がどこにあるかを控える。
 2. 変える前に、手元で同じ URL・モデル・鍵で 1 回だけ呼んで確かめる（数トークン分の費用がかかる。Issue は作らない）。鍵は画面に出さずに読み、ファイルに書かない:
    ```bash
    export MAINT_LLM_BASE_URL="https://api.openai.com/v1"   # Gemini なら https://generativelanguage.googleapis.com/v1beta/openai
    export MAINT_LLM_MODEL="<model id>"
    read -rs MAINT_LLM_API_KEY && export MAINT_LLM_API_KEY  # 値を貼って Enter（表示されない）
-   curl -sS "$MAINT_LLM_BASE_URL/chat/completions" -H "Authorization: Bearer $MAINT_LLM_API_KEY" -H "Content-Type: application/json" \
+   printf 'Authorization: Bearer %s\n' "$MAINT_LLM_API_KEY" | curl -sS "$MAINT_LLM_BASE_URL/chat/completions" -H @- -H "Content-Type: application/json" \
      -d "{\"model\": \"$MAINT_LLM_MODEL\", \"temperature\": 0, \"messages\": [{\"role\": \"user\", \"content\": \"Reply with []\"}]}"
    ```
    `choices` が返ること。`400`（`temperature` を受け付けないなど）や `401` なら切り替えない。定期実行のワークフローを手で回すと、LLM を何度も呼び、提案があれば Issue を起票するので、確かめには使わない。

@@ -14,12 +14,14 @@ import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+from solders.keypair import Keypair
 
 from dak_agent.payment_intent import IntentDecision, sol_to_lamports, verify_payment_intent
 
 NOW = datetime(2026, 10, 8, 12, 0, tzinfo=timezone.utc)
-PAYEE = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"
-OTHER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
+# Synthetic values: public keys of keypairs made on each run (base58 Solana addresses), no real destination.
+PAYEE = str(Keypair().pubkey())
+OTHER = str(Keypair().pubkey())
 
 
 def b64u(data: bytes) -> str:

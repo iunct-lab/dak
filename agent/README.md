@@ -223,6 +223,14 @@ docker compose up --build -d agent
 docker compose logs agent -f
 ```
 
+**Run the agent as a single process.** The lock that serialises replies to pending approvals and
+questions (`_session_locks` in `dak_agent/server.py`) is an in-process `asyncio.Lock`, so run one
+uvicorn worker, as the `CMD` in `agent/Dockerfile` does. With several workers or several containers,
+two replies in the same session can both pass the pending check, and an approved tool can run twice.
+The lock covers `POST /approvals/{id}/reply` only; an answer sent straight to `/run` is not checked.
+The Lambda entry point (`dak_agent/lambda_handler.py`) does not use it: it takes a per-session lock
+with a DynamoDB conditional write. See [the approval queue design](../docs/design/approval-queue.md).
+
 ### Testing
 
 ```bash

@@ -26,7 +26,7 @@ This repository is a read-only copy of a private development repository: its `ma
 
 ### Experimental Features
 
-- **AP2 Payment Protocol**: Agent-to-Agent payments with a Solana wallet (mock mode by default). See [Solana Integration](docs/experimental/solana_integration.md).
+- **DAK payment flow**: DAK's own agent-to-agent payment flow with a Solana wallet (mock mode by default). It is not compliant with Google's AP2 or with x402. See [Solana Integration](docs/experimental/solana_integration.md) for when a payment runs without confirmation.
 - **Dynamic Mode Switching**: The agent refreshes its instruction and toolset when the context window fills up or when it decides to switch focus.
 
 ## Quick Start with Docker
@@ -227,7 +227,7 @@ tool-calling reliability, not size or recency:
 | Model | Result |
 |-------|--------|
 | `llama3.1:8b` | ✅ all 4 tests pass (~2m43s) — **default** |
-| `qwen3:8b` | ⚠️ tool-calling works, but `<think>` blocks blow the 120s per-turn timeout on a 16GB laptop |
+| `qwen3:8b` | ⚠️ tool-calling works, but `<think>` blocks blow the 120s per-turn timeout in our local run |
 | `qwen3.5` (4b/9b) | ❌ emits tool calls as raw JSON *text* under a multi-tool prompt → breaks the ReAct loop, any size |
 | `qwen3:14b` | ⚠️ 2 of 5 pass, 2 time out (`test_skill_discovery_and_use`, `test_ap2_payment_flow_with_real_llm`); measured 2026-10-14/15 on GitHub-hosted CPU runners, 2 runs |
 
@@ -301,7 +301,7 @@ DAK_ALLOWED_INSPECTION_URLS=https://example.com/validate  # optional. Inspection
 # Enforcer Mode
 ENABLE_ENFORCER_MODE=true    # Enable strict ReAct pattern (Ulysses Pact)
 
-# AP2 Payment Protocol (experimental)
+# DAK payment flow (experimental; not compliant with Google AP2 / x402)
 ENABLE_AP2_PROTOCOL=false
 SOLANA_USE_MOCK=true         # mock wallet by default
 

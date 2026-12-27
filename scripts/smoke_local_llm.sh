@@ -13,7 +13,7 @@
 # Default is llama3.1:8b: it reliably emits structured tool calls under a
 # multi-tool prompt and has no "thinking" phase, so turns stay under the 120s
 # client timeout. Qwen3.5 degrades to raw-JSON-text tool calls; qwen3:8b's
-# <think> blocks can blow the per-turn timeout on modest (16GB) hardware.
+# <think> blocks can blow the per-turn timeout on modest hardware.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."

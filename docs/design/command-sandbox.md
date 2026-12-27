@@ -20,7 +20,7 @@ mcp-server の `run_command` を anthropics/sandbox-runtime（`srt`）で包み�
 
 | 項目 | 値 |
 |------|----|
-| ホスト | Linux（Amazon Linux 2023、カーネル 6.18、arm64）。AppArmor なし |
+| ホスト | 検証環境の例: Linux（arm64）。AppArmor なし |
 | Docker | 29.8.1、**rootless**（`docker info` の SecurityOptions: `seccomp` builtin / `rootless` / `cgroupns`） |
 | ベースイメージ | `python:3.10-slim`（Debian 13.7）。mcp-server の Dockerfile をそのままビルドしたものの上に足した |
 | srt | `@anthropic-ai/sandbox-runtime@0.0.77`（2026-09-18 公開。2026-10-01 時点の最新 0.0.78 は公開から 1 日で、依存の最小経過日数を満たさないので採らない） |
@@ -129,7 +129,7 @@ srt の README のとおり、Linux では包んだプロセスのネットワ�
 
 ## 5. `run_command` ごとに包むときの遅れ
 
-各 10 回、`date +%s%N` で測った（ホストは 2 コア・メモリ 3.7 GB）:
+各 10 回、`date +%s%N` で測った（2 章の検証環境の例の 1 台での値で、機械によって変わる）:
 
 | 構成 | `sh -c true` | `srt --settings <設定> true` |
 |------|------|------|
