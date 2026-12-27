@@ -6,7 +6,7 @@ This document outlines the key environment variables that control the agent's be
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `ENABLE_AP2_PROTOCOL` | `false` | Enables the AP2/x402 payment protocol features (PaymentRequired handling, Wallet tools). |
+| `ENABLE_AP2_PROTOCOL` | `false` | Enables DAK's own payment flow (PaymentRequired handling, Wallet tools). Not compliant with Google AP2 or x402. |
 | `ENABLE_A2A_CONSUMER` | `false` | Enables Agent-to-Agent (A2A) consumer capabilities. |
 | `ENABLE_ENFORCER_MODE` | `false` | Enables "Enforcer Mode" where the agent is restricted to tool usage only (no direct text). |
 | `SOLANA_USE_MOCK` | `true` | **CRITICAL**: If `true` (the default), uses a mock Solana wallet with 1000 SOL. Set to `false` explicitly to connect to a real network. |
@@ -19,7 +19,26 @@ This document outlines the key environment variables that control the agent's be
 > [!NOTE]
 > The scenarios below are automated in `tests/integration/` (run via
 > `COMPOSE_FILE=$(./scripts/compose_files.sh test) docker compose up -d --build --wait`
-> followed by `cd tests/integration && uv run pytest`). They also run in CI.
+> followed by `cd tests/integration && uv run pytest`). The `integration` job of
+> `.github/workflows/ci.yml` runs them on GitHub Actions, except the tests listed below.
+
+### Tests skipped in CI
+
+A green CI run does not include these tests: `ci.yml` does not provide what they need (variables,
+compose overlays, `gitleaks` on `PATH`).
+
+| Test file | Skipped when |
+| :--- | :--- |
+| `tests/integration/test_smoke_real_llm.py` (real LLM) | `DAK_SMOKE_REAL_LLM` is not `1`. One test in it, `test_minimal_overhead_matches_direct_call`, also skips when neither `CLOUD_MODEL_NAME` nor `LOCAL_MODEL_NAME` is set, when `DAK_SMOKE_CREDENTIAL_IN_DOTENV=1`, or when `litellm` is not installed. |
+| `tests/integration/test_mode_switch_eval.py` (real LLM) | `DAK_SMOKE_REAL_LLM` is not `1`. |
+| `tests/integration/test_bff_ui.py` (real LLM, browser) | `DAK_SMOKE_REAL_LLM` is not `1`, or `playwright` cannot be imported. |
+| `tests/integration/test_sandbox_isolation.py` (session sandbox) | `DAK_SANDBOX_DOCKER_TESTS` is not `1` (it needs `docker-compose.sandbox.yml`). When it is, the TTL test still skips if `SANDBOX_TTL_SECONDS` is above `10` (default `900`), and the runtime test if `SANDBOX_RUNTIME` is empty. |
+| `tests/integration/test_command_sandbox.py` (srt) | `MCP_COMMAND_SANDBOX` in the running `mcp-server` is unset or `off` (`docker-compose.command-sandbox.yml` sets it to `srt`). |
+| `cli/tests/test_mode_switch_integration.py` (`unit` job) | `DAK_AGENT_URL` is not set. |
+| `scripts/security/test_check.py`, `scripts/security/test_hooks.py` (the tests that run the real `gitleaks`; `unit` job) | `gitleaks` is not on `PATH` (`ci.yml` does not install it; its `secrets` job runs gitleaks from a container image). |
+
+For `tests/integration/`, the CI log shows each skip with its reason (`-ra` in
+`tests/integration/pyproject.toml`).
 
 ### Adding a feature's test services
 

@@ -77,7 +77,7 @@
 
 名前が同じで中身が違う。この文書と実装では、DAK の流れを「DAK の支払いの流れ」、Google のものを「Google AP2」と書き、裸の「AP2」は使わない。
 
-| | DAK の支払いの流れ（`AGENTS.md` §5 の「AP2 Protocol (Agent-to-Agent Payment Protocol)」） | Google AP2（Agent Payments Protocol） |
+| | DAK の支払いの流れ（`AGENTS.md` §5 の「DAK payment flow」） | Google AP2（Agent Payments Protocol） |
 |---|---|---|
 | 何か | DAK 独自の実装の流れ。仕様書は無い | 公開の仕様（v0.2） |
 | 流れ | 有料ツールが `PaymentRequiredError`（`agent/dak_agent/errors.py`）を出す → Observation になる → エージェントが `send_sol_payment` で SOL を送る → 送金のハッシュを付けて再試行 | 利用者が Checkout / Payment Mandate（SD-JWT）に署名し、エージェント・加盟店・決済ネットワークがそれを検証する |

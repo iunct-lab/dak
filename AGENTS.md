@@ -30,8 +30,8 @@ The core agent is an `AdaptiveAgent` that wraps the standard LLM loop with dynam
     *   **Zero-Config Tools**: Remote tools discovered dynamically from MCP servers.
 *   **Enforcer Mode (Ulysses Pact)**: For critical tasks, the Agent can bind itself to a specific plan using the `planner` tool. The system enforces this plan, blocking any tool usage that deviates from it.
 
-### 5. AP2 Protocol (Agent-to-Agent Payment Protocol)
-*   **No Auto-Pay**: The system NEVER pays for a tool call automatically.
+### 5. DAK payment flow (not compliant with Google AP2 / x402)
+*   **The system does not pay by itself; a confirmation is not guaranteed**: A payment happens only when the model calls a payment tool. The default permission rules (`DEFAULT_RULES` in `agent/dak_agent/permission.py`) let the local tool `send_sol_payment` run without confirmation. What can gate it is an `ask` permission rule (asks before the call) or `ENABLE_PAYMENT_INTENT_CHECK=true` (blocks payments outside the user's signed intent; it does not ask). With the default `SOLANA_USE_MOCK=true` the wallet moves no real money. `docker-compose.demo.yml` instructs the agent to pay without asking, and the demo provider's `premium_service` skill tells its model not to ask the user for payment. Details: [docs/experimental/solana_integration.md](docs/experimental/solana_integration.md).
 *   **Workflow**:
     1.  Agent calls a paid tool (e.g., `premium_search`).
     2.  System catches `PaymentRequiredError` and returns a structured observation: "Payment Required: 0.01 SOL to [Address]".

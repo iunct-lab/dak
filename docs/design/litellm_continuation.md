@@ -8,11 +8,13 @@
 
 ### 2026-03 のインシデント（GHSA-5mg7-485q-xm76）
 
-影響版の範囲は GitHub Advisory Database の GHSA-5mg7-485q-xm76（2026-11-15 に取得）で確かめた: パッケージ `litellm`、影響版 `>= 1.82.7, <= 1.82.8`、修正版の指定なし（悪性版を PyPI から外して終わった）、公開 2026-03-25。攻撃の手口（下の 2 行目以降）は、advisory が参照する公式のインシデント報告（https://docs.litellm.ai/blog/security-update-march-2026）などの解析による要約で、この文書では原文を読み直していない（6 章）。
+影響版の範囲と手口は、GitHub Advisory Database の GHSA-5mg7-485q-xm76（https://github.com/advisories/GHSA-5mg7-485q-xm76、2026-12-26 確認）と、advisory が参照する公式のインシデント報告（https://docs.litellm.ai/blog/security-update-march-2026、2026-12-26 確認）の範囲で書く。advisory によると、パッケージ `litellm`、影響版 `>= 1.82.7, <= 1.82.8`、修正版の指定なし、公開 2026-03-25。公式の報告は、悪性版は PyPI から削除済みだとする。同報告は調査中の状態で書かれていて（最終更新の表示は 2026-03-27。2026-03-30 の追記がある）、手口の一部は推定として述べている。
 
-- litellm 1.82.7 / 1.82.8 が PyPI にだけ悪性版として上がった（2026-03-24）。依存の侵害経由でメンテナの公開クレデンシャルが盗まれ、CI/CD を迂回して直接アップロードされた
-- `.pth` ファイルによる credential stealer で、import しなくても Python の起動のたびに動く。環境変数・SSH 鍵・クラウド認証情報の送出と常駐を狙う
-- **SDK だけの利用でも影響を受けた**（プロキシ限定ではない）。検疫まで約 40 分〜2 時間。事後に CI/CD の再構築と署名・Trusted Publishing が入った
+- litellm 1.82.7 / 1.82.8 が悪性版として PyPI に公開された。公開されていたのは 2026-03-24 の 10:39 UTC から約 40 分で、その後 PyPI が隔離した。GitHub のソースから入れた場合と、公式の LiteLLM Proxy の Docker イメージは影響を受けていない
+- 経路: advisory は、依存の trivy が悪用されて API トークンが漏れた後に、2 つの版が PyPI に上げられたとする。公式の報告は、CI/CD のセキュリティ走査に使っていた Trivy が発端と考えており、初期の証拠からは、攻撃者が公式の CI/CD を迂回して PyPI に直接上げたとみられる、とする
+- 中身: 悪性のコードは `proxy_server.py`（両方の版）と `litellm_init.pth`（1.82.8）にあった。advisory は、自動で有効になるマルウェアが認証情報とファイルを集めて外部の API に送る、とする。公式の報告は、環境変数・SSH 鍵・クラウド（AWS / GCP / Azure）の認証情報・Kubernetes のトークン・データベースのパスワードを集め、暗号化して `models.litellm.cloud`（BerriAI / LiteLLM の公式のドメインではない）に送る credential stealer が含まれていたようだ、とする
+- **影響はプロキシの利用に限らない**: 公式の報告は、pip で影響版を入れた場合や、AI エージェントのフレームワークなどが版を固定せずに推移的な依存として引き込んだ場合も、影響を受けうるとする。advisory は、入れて実行した人は、litellm の環境から使える認証情報が漏れたとみなして失効・交換すべきだとする
+- 事後: 公式の報告によると、メンテナの認証情報を交換し、分離した環境と厳しいゲートを持つ新しい CI/CD から v1.83.0 を出した。GHCR の Docker イメージは v1.83.0-nightly から cosign で署名している
 
 ### 現行の確認事実
 
@@ -97,7 +99,6 @@
 
 ## 6. 未検証事項
 
-- 攻撃の手口（1 章の 2 行目以降）の一次資料（公式のインシデント報告・解析記事）を読み直していない。影響版の範囲は advisory で確かめた
 - `labs.openai` が experimental かの公式な位置づけ。ソース上は互換エイリアスの記述だけ（"experimental" の明示は無い）
 - 各ネイティブ経路の DAK での挙動の同等性: Gemini の API キー経路・thinking・構造化出力・コンテキストキャッシュ、Ollama と llama.cpp の tool-calling、`AnthropicLlm` の実機動作（`anthropic` が未導入のため試していない）
 

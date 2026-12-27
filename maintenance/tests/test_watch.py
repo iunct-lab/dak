@@ -57,16 +57,14 @@ def test_propose_technologies_drops_same_title_in_one_run_and_caps():
     assert [p.title for p in proposals] == ["[tech-watch] Foo の採用検討", "[tech-watch] Baz の採用検討"]
 
 
-# 提案 2 件と、1 件目と内容が同じ開いた Issue 2 件、2 件目と内容が同じ閉じた Issue 1 件の写し。
+# 提案 2 件と、1 件目と内容が同じ開いた Issue 2 件、2 件目と内容が同じ閉じた Issue 1 件（題は架空）。
 EXISTING = [
     {"number": 112, "state": "OPEN",
-     "title": "要望: MCP 2026-07-28 仕様（ステートレスコア / MRTR / Tasks 拡張 / Apps）への追随"},
+     "title": "要望: MCP の新しい仕様（2026-07-28）に対応したい"},
     {"number": 322, "state": "OPEN",
-     "title": "PBI: 2026-07-28 版の MCP クライアントからも DAK の MCP サーバをセッションなしで使え、"
-              "DAK のエージェントからの接続も壊れない"},
+     "title": "PBI: 新しい仕様の MCP クライアントが、セッションを張らずにツールサーバを呼べる"},
     {"number": 309, "state": "CLOSED",
-     "title": "PBI: DAK の A2A 窓口が現行の A2A 仕様 1.0 に沿っていることを、公式の適合テストと"
-              "公式 SDK のクライアントで確かめられる"},
+     "title": "PBI: Agent-to-Agent の窓口を A2A 1.0 のクライアントから呼べる"},
 ]
 MCP_612 = (
     '{"title": "[tech-watch] MCP 2026-07-28 Specification への upgrade",'

@@ -1,5 +1,5 @@
 """
-Solana Wallet Manager for AP2/x402 protocol.
+Solana Wallet Manager for DAK's own payment flow (not compliant with Google AP2 or x402).
 Handles Solana keypair management, wSOL wrapping, and transactions.
 """
 import os
@@ -35,7 +35,7 @@ def keypair_from_secret(value: str) -> "Keypair":
 
 class SolanaWalletManager(BaseWalletManager):
     """
-    Manages the agent's Solana wallet for AP2/x402 payments.
+    Manages the agent's Solana wallet for DAK's own payment flow.
     Supports SOL and wSOL (wrapped SOL) transactions.
     """
     

@@ -8,7 +8,8 @@
 # every turn stays well under the 120s per-turn client timeout. Verified models:
 #   llama3.1:8b   all 4 smoke tests pass (~2m43s)            <- default
 #   qwen3:8b      tool-calling works, but its <think> blocks push some turns
-#                 past the 120s timeout on a 16GB M4 (skill-discovery times out)
+#                 past the 120s timeout in our local run
+#                 (skill-discovery times out)
 #   qwen3.5 4b/9b emit tool calls as raw JSON *text* under a multi-tool prompt,
 #                 which breaks the ReAct loop regardless of size — unusable
 #

@@ -179,10 +179,10 @@ run in the server process, outside srt (per-session
 isolation: `SANDBOX_MODE` above). Commands still inherit the server's
 environment variables.
 
-**Where it was tried.** Linux arm64 (kernel 6.18) with rootless Docker 29.8.1
-(the design doc). `tests/integration/test_command_sandbox.py` checks the
-override's stack; it needs only mcp-server, so it also runs against that service
-started alone:
+**Where it was tried.** An example environment: Linux (arm64) with rootless
+Docker 29.8.1 (the design doc). `tests/integration/test_command_sandbox.py`
+checks the override's stack; it needs only mcp-server, so it also runs against
+that service started alone:
 
 ```bash
 COMPOSE_FILE=$(./scripts/compose_files.sh test):docker-compose.command-sandbox.yml \

@@ -11,7 +11,11 @@ DAK 自体は Apache-2.0（`LICENSE`）。この文書は、5 つのコンポー
 
 ## 取り方
 
-各コンポーネントのディレクトリで:
+検査（`scripts/license_check.sh`）が見るのは、5 つのコンポーネントの Python の実行時の依存だけ（`uv sync --no-dev` の環境と、`uv export --frozen --no-dev` で出す lock の一覧）。
+
+OS パッケージ（ベースイメージのものと、Dockerfile の `apt-get` で入れるもの）・テスト用イメージ（`tests/integration/*/Dockerfile`）・モデルの重み（Ollama などで取るもの）のライセンスは未確認。
+
+一覧は各コンポーネントのディレクトリで次のように取る:
 
 ```bash
 uv sync --frozen --no-dev

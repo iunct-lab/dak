@@ -61,10 +61,9 @@
 
 ## 2. 「Fusion?」の正体と、その他 OSS ハーネスのプロファイル
 
-### 2.1 「Fusion」の最有力候補
+### 2.1 「Fusion」の候補（推測）
 
-**Cognition の「Fusion」**（Devin Desktop / Devin CLI、2026-09-11 発表）がほぼ確実。フロンティア「lead」モデルが計画・曖昧性解釈・レビューを持ち、安価な「sidekick」（SWE-2）に各タスクの brief を渡して実行させる二重モデルハーネスで、36〜39% のコスト削減を主張（https://cognition.com/blog/local-fusion）。**プロプライエタリで OSS ではない**。
-次点: `jackulau/fusionHarness`（OSS の mixture-of-agents サーバ）。
+「Fusion?」が指すのは **Cognition の「Fusion」**（Devin Desktop / Devin CLI、2026-09-11 発表）だと推測する。根拠は Cognition が公開した発表（下の URL）だけで、確定ではない。フロンティア「lead」モデルが計画・曖昧性解釈・レビューを持ち、安価な「sidekick」（SWE-2）に各タスクの brief を渡して実行させる二重モデルハーネスで、36〜39% のコスト削減を主張（https://cognition.com/blog/local-fusion）。**プロプライエタリで OSS ではない**。
 DAK への含意: Fusion の lead/sidekick 分割は DAK の Meta-LLM（`meta_llm.py`）+ ModeManager の延長線上にあり、「大きいクラウドモデルが計画、8K〜32K のローカルモデルが実行」という構成の商用実証例として参照価値が高い。
 
 ### 2.2 OSS ハーネス 8 本のプロファイル

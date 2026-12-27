@@ -1,5 +1,5 @@
 """
-Solana Wallet Tools for AP2/x402 protocol.
+Solana wallet tools for DAK's own payment flow (not compliant with Google AP2 or x402).
 Provides tools for agents to check balance and send SOL payments.
 """
 import logging

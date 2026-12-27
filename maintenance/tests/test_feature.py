@@ -113,11 +113,9 @@ def test_feature_sync_drops_proposals_that_overlap_open_or_closed_issues(capsys)
 
     existing = [
         {"number": 322, "state": "OPEN",
-         "title": "PBI: 2026-07-28 版の MCP クライアントからも DAK の MCP サーバをセッションなしで使え、"
-                  "DAK のエージェントからの接続も壊れない"},
+         "title": "PBI: 新しい仕様の MCP クライアントが、セッションを張らずにツールサーバを呼べる"},
         {"number": 309, "state": "CLOSED",
-         "title": "PBI: DAK の A2A 窓口が現行の A2A 仕様 1.0 に沿っていることを、公式の適合テストと"
-                  "公式 SDK のクライアントで確かめられる"},
+         "title": "PBI: Agent-to-Agent の窓口を A2A 1.0 のクライアントから呼べる"},
     ]
     deps = [{"package": "mcp", "from": "1.9.0", "to": "2.0.0", "changelog": "New: stateless."}]
 

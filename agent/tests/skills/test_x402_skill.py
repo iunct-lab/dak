@@ -36,9 +36,14 @@ PAYMENT_REQUIRED = {
             "scheme": "exact",
             "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
             "amount": "10000",
+            # Circle が公開している Solana devnet の USDC の mint
+            # https://developers.circle.com/stablecoins/usdc-contract-addresses
             "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+            # x402 の仕様の Solana の exact の例の値
+            # https://github.com/coinbase/x402/blob/0e6e8c55d86b4f14234fb6e49a4052074fb93e57/specs/schemes/exact/scheme_exact_svm.md
             "payTo": "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4",
             "maxTimeoutSeconds": 60,
+            # payTo と同じ、x402 の仕様の例の値
             "extra": {"feePayer": "EwWqGE4ZFKLofuestmU4LDdK7XM1N4ALgdZccwYugwGd"},
         }
     ],
