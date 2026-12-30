@@ -7,10 +7,12 @@ specs/transports-v2/http.md と specs/x402-specification-v1.md、2026-09-29 確�
 """
 
 import base64
+import dataclasses
 import json
 
 import httpx
 import pytest
+from solders.hash import Hash
 from solders.keypair import Keypair
 from solders.transaction import VersionedTransaction
 
@@ -66,6 +68,7 @@ PAY_TO = "0x209693Bc6afc0C5328bA36FaF03C514EF312287C"
 SOLANA_MINT = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
 SOLANA_PAY_TO = str(Keypair().pubkey())
 SOLANA_FEE_PAYER = str(Keypair().pubkey())
+MAINNET_GENESIS = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"
 
 
 def _b64(value: dict) -> str:
@@ -247,7 +250,49 @@ def test_sign_payment_is_verifiable(solana_client, keypair, fake_solana_rpc):
     message = bytes([0x80]) + bytes(tx.message)
     assert tx.signatures[1].verify(keypair.pubkey(), message)
     assert not tx.signatures[1].verify(Keypair().pubkey(), message)
-    assert fake_solana_rpc["calls"] == ["getAccountInfo", "getLatestBlockhash"]
+    assert fake_solana_rpc["calls"] == ["getGenesisHash", "getAccountInfo", "getLatestBlockhash"]
+
+
+def test_sign_payment_refuses_rpc_with_other_genesis(solana_client, keypair, fake_solana_rpc):
+    fake_solana_rpc["genesis_hash"] = MAINNET_GENESIS
+    req = parse_payment_required(solana_client.get(URL))[0]
+
+    with pytest.raises(ValueError, match="not Solana devnet"):
+        sign_payment(req, keypair, fake_solana_rpc["url"])
+    # mint の情報も blockhash も読まない
+    assert fake_solana_rpc["calls"] == ["getGenesisHash"]
+
+
+@pytest.mark.parametrize("failure", ["rpc-error", "unreachable"])
+def test_sign_payment_refuses_when_genesis_is_unreadable(solana_client, keypair, fake_solana_rpc, failure):
+    # RPC の URL には API の鍵が入ることがあるので、例外の文に出ないことを目印で見る
+    marker = "secret-marker-in-url"
+    if failure == "rpc-error":
+        fake_solana_rpc["genesis_hash"] = None
+        rpc_url = f"{fake_solana_rpc['url']}/?api-key={marker}"
+    else:
+        # 1 番のポートには何も待ち受けていない
+        rpc_url = f"http://127.0.0.1:1/?api-key={marker}"
+    req = parse_payment_required(solana_client.get(URL))[0]
+
+    with pytest.raises(ValueError, match="could not read the genesis hash") as raised:
+        sign_payment(req, keypair, rpc_url)
+    assert marker not in str(raised.value)
+    assert fake_solana_rpc["calls"] == (["getGenesisHash"] if failure == "rpc-error" else [])
+
+
+def test_sign_payment_ignores_server_recent_blockhash(solana_client, keypair, fake_solana_rpc):
+    req = parse_payment_required(solana_client.get(URL))[0]
+    other = str(Hash.new_unique())
+    req = dataclasses.replace(req, extra={**req.extra, "recentBlockhash": other})
+
+    payload = _b64json(sign_payment(req, keypair, fake_solana_rpc["url"]))
+
+    tx = VersionedTransaction.from_bytes(base64.b64decode(payload["payload"]["transaction"]))
+    assert str(tx.message.recent_blockhash) == BLOCKHASH
+    # サーバへ返す accepted は要求のまま
+    assert payload["accepted"]["extra"] == {"feePayer": SOLANA_FEE_PAYER, "recentBlockhash": other}
+    assert req.extra["recentBlockhash"] == other
 
 
 def test_sign_payment_rejects_other_network(client, keypair, fake_solana_rpc):

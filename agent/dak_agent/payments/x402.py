@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
+from solana.rpc.api import Client
 from solders.keypair import Keypair
 from x402.mechanisms.svm import KeypairSigner
 from x402.mechanisms.svm.exact import ExactSvmScheme
@@ -151,18 +152,39 @@ def _accepted(requirement: X402Requirement) -> dict[str, Any]:
     }
 
 
+def _check_devnet_rpc(rpc_url: str) -> None:
+    """RPC の genesis hash が Solana devnet のものでなければ ValueError（読めないときも）。
+
+    例外の文には URL も元の例外の文も入れない（URL に API の鍵が入ることがある）。
+    """
+    try:
+        genesis = Client(rpc_url).get_genesis_hash().value
+    except Exception as e:  # 接続・HTTP・JSON-RPC の error・形の違う応答で型が分かれる
+        raise ValueError(
+            f"could not read the genesis hash from the SOLANA_RPC_URL RPC ({type(e).__name__}); not signing"
+        ) from None
+    # CAIP-2 の Solana の参照は genesis hash の先頭 32 文字
+    if f"solana:{str(genesis)[:32]}" != SOLANA_DEVNET:
+        raise ValueError("the SOLANA_RPC_URL RPC is not Solana devnet; not signing")
+
+
 def sign_payment(requirement: X402Requirement, keypair: Keypair, rpc_url: str) -> str:
     """Solana devnet の exact の支払いに署名し、PAYMENT-SIGNATURE の値（base64 JSON）を返す。
 
-    署名の前に RPC で mint の情報と blockhash を読む。送金はしない（送るのはファシリテータ）。
+    署名の前に RPC が devnet かを genesis hash で確かめ、mint の情報と blockhash を読む。サーバの
+    `extra.recentBlockhash` は署名に使わない（`accepted` には要求のまま残す）。
+    送金はしない（送るのはファシリテータ）。
     """
     if requirement.scheme != "exact" or requirement.network != SOLANA_DEVNET:
         raise ValueError(
             f"only scheme 'exact' on {SOLANA_DEVNET} can be paid: {requirement.scheme} {requirement.network}"
         )
+    _check_devnet_rpc(rpc_url)
     accepted = _accepted(requirement)
+    # SDK は extra.recentBlockhash があるとその値で署名するので、SDK に渡す写しからだけ除く
+    extra = {k: v for k, v in requirement.extra.items() if k != "recentBlockhash"}
     inner = ExactSvmScheme(KeypairSigner(keypair), rpc_url=rpc_url).create_payment_payload(
-        PaymentRequirements.model_validate(accepted)
+        PaymentRequirements.model_validate({**accepted, "extra": extra})
     )
     payload = {"x402Version": 2, "accepted": accepted, "payload": inner}
     return base64.b64encode(json.dumps(payload).encode()).decode()

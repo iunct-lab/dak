@@ -1,4 +1,8 @@
 import asyncio
+import json
+import socket
+import threading
+import time
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -8,7 +12,9 @@ import httpx2
 import mcp
 import mcp.client.streamable_http
 import pytest
+import uvicorn
 from google.adk.sessions.state import State
+from mcp.server.mcpserver import MCPServer
 
 from dak_agent import call_config
 
@@ -488,6 +494,42 @@ async def test_run_inspection_never_calls_a_url_outside_the_allow_list(monkeypat
 MCP_URL = "http://caller:9000/mcp"
 
 
+@pytest.fixture
+def inspection_server():
+    """The URL of a real MCP server with one inspection tool, `check_plan`."""
+    server_mcp = MCPServer("inspection")
+
+    @server_mcp.tool()
+    def check_plan(data: dict) -> str:
+        if "date" in data:
+            return json.dumps({"valid": True})
+        return json.dumps({"valid": False, "errors": [{"path": "date", "message": "missing"}]})
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(server_mcp.streamable_http_app(), host="127.0.0.1", port=port,
+                                           log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started:
+        assert time.monotonic() < deadline, "server did not start"
+        time.sleep(0.05)
+    yield f"http://127.0.0.1:{port}/mcp"
+    server.should_exit = True
+    thread.join(timeout=10)
+
+
+@pytest.mark.asyncio
+async def test_run_inspection_mcp_against_a_real_server(monkeypatch, inspection_server):
+    monkeypatch.setenv("DAK_ALLOWED_INSPECTION_URLS", inspection_server)
+    spec = {"mcp": {"url": inspection_server, "tool": "check_plan"}}
+
+    assert await call_config.run_inspection(spec, {"date": "2026-01-01"}) == []
+    assert await call_config.run_inspection(spec, {"note": "x"}) == [{"path": "date", "message": "missing"}]
+
+
 def _fake_mcp(monkeypatch, *, text=None, connect_error=None, is_error=False, delay=0.0):
     """Stand-ins for the mcp client: the session's call_tool answers `text`."""
     calls = []
@@ -499,7 +541,7 @@ def _fake_mcp(monkeypatch, *, text=None, connect_error=None, is_error=False, del
         http_client = kwargs["http_client"]
         assert isinstance(http_client, httpx2.AsyncClient)  # mcp 2.x does not work with an httpx client
         calls.append(("connect", url, http_client.follow_redirects, kwargs["terminate_on_close"]))
-        yield "read", "write", lambda: None
+        yield "read", "write"
 
     class Session:
         def __init__(self, read, write):

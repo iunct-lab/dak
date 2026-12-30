@@ -82,7 +82,7 @@ class TestModeManager(unittest.TestCase):
 
     def test_bedrock_claude_large_window_not_underestimated(self):
         """1M-window Bedrock Claude must not be clamped to the 200K family guess."""
-        manager = ModeManager(model_name="bedrock/us.anthropic.claude-sonnet-4-20250514-v1:0")
+        manager = ModeManager(model_name="bedrock/us.anthropic.claude-sonnet-4-6")
         self.assertEqual(manager.max_context_tokens, 1000000)
 
     @patch("litellm.get_model_info", return_value={"max_input_tokens": 1050000})

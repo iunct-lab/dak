@@ -16,12 +16,17 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 # 偽の Solana RPC が答える値（x402 の署名のテスト）
 TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
 BLOCKHASH = "EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N"
+DEVNET_GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
 
 
 @pytest.fixture
 def fake_solana_rpc():
-    """getAccountInfo（decimals 6 の SPL の mint）と getLatestBlockhash に答える偽の JSON-RPC。"""
+    """getGenesisHash、getAccountInfo（decimals 6 の SPL の mint）、getLatestBlockhash に答える偽の JSON-RPC。
+
+    genesis_hash は差し替えられる（None なら getGenesisHash に JSON-RPC の error を返す）。
+    """
     calls: list[str] = []
+    fake = {"calls": calls, "genesis_hash": DEVNET_GENESIS}
     mint_data = bytearray(82)
     mint_data[44] = 6
 
@@ -30,7 +35,12 @@ def fake_solana_rpc():
             req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             calls.append(req["method"])
             context = {"slot": 1}
-            if req["method"] == "getAccountInfo":
+            error = None
+            if req["method"] == "getGenesisHash":
+                result = fake["genesis_hash"]
+                if result is None:
+                    error = {"code": -32601, "message": "method not found"}
+            elif req["method"] == "getAccountInfo":
                 result = {
                     "context": context,
                     "value": {
@@ -46,7 +56,8 @@ def fake_solana_rpc():
                 result = {"context": context, "value": {"blockhash": BLOCKHASH, "lastValidBlockHeight": 100}}
             else:
                 result = None
-            body = json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": result}).encode()
+            reply = {"error": error} if error else {"result": result}
+            body = json.dumps({"jsonrpc": "2.0", "id": req["id"], **reply}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -59,7 +70,8 @@ def fake_solana_rpc():
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
-    yield {"url": f"http://127.0.0.1:{httpd.server_address[1]}", "calls": calls}
+    fake["url"] = f"http://127.0.0.1:{httpd.server_address[1]}"
+    yield fake
     httpd.shutdown()
     httpd.server_close()
 
