@@ -92,6 +92,7 @@ def test_approved_payment_reaches_200(paid):
     counts = _counts()
     assert counts["/paid"] == 2 and counts["/paid:signed"] == 1
     assert counts["/verify"] == 1 and counts["/settle"] == 1
+    assert counts["/rpc:getGenesisHash"] == 1
     assert counts["/rpc:getAccountInfo"] == 1 and counts["/rpc:getLatestBlockhash"] == 1
     result = json.dumps(_pay_x402_responses(_session_events(agent.user_id, session_id))[-1])
     assert "HTTP 200" in result and "premium" in result

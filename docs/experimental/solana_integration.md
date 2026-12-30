@@ -17,7 +17,7 @@ Before paying with a real key, add a gate:
 - **Ask a person**: an `ask` rule under `permissions:` in `agent/agent_config.yaml`, for example `- {source: local, tool: send_sol_payment, action: ask}`. The rule matches the tool, not the recipient or the amount, so answering `always` approves every later `send_sol_payment` in that session.
 - **Limit what can be paid**: `ENABLE_PAYMENT_INTENT_CHECK=true` ([Payment Intent Check](#payment-intent-check-optional)). It blocks a payment outside the user's signed limits. It does not ask for confirmation: a payment inside the limits runs.
 
-`SOLANA_USE_MOCK` and both gates above are about `send_sol_payment`. `pay_x402` is not affected by mock mode; it signs only requirements that name Solana devnet, and the default permission rules ask before every call (an operator rule that allows it removes that confirmation).
+`SOLANA_USE_MOCK` and both gates above are about `send_sol_payment`. `pay_x402` is not affected by mock mode; it signs only requirements that name Solana devnet, and the default permission rules ask before every call (an operator rule that allows it removes that confirmation). It does not pay unless the genesis hash of the `SOLANA_RPC_URL` RPC is devnet's.
 
 ---
 

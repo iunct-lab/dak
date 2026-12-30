@@ -121,7 +121,7 @@ CI（Linux）の環境の一覧だけではこの 3 件が見えないので、`
 | `fastuuid` 0.14.0 | agent | 分類子 `BSD License` | `BSD-3-Clause` |
 | `Jinja2` 3.1.6 | agent, bff | 分類子 `BSD License` | `BSD-3-Clause` |
 | `prompt_toolkit` 3.0.52, 3.0.53 | cli | 分類子 `BSD License` | `BSD-3-Clause`（3.0.53 は wheel と sdist の LICENSE で確かめた。3.0.52 と同じ本文。2026-10-21） |
-| `sqlparse` 0.5.3, 0.6.0 | agent | 分類子 `BSD License` | `BSD-3-Clause`（0.6.0 は sdist の LICENSE で確かめた。0.5.3 と同じ本文。記録は 0.6.0 に替えた。2026-10-21） |
+| `sqlparse` 0.5.3, 0.6.0, 0.6.1 | agent | 分類子 `BSD License` | `BSD-3-Clause`（0.6.0 は sdist の LICENSE で確かめた。0.5.3 と同じ本文。2026-10-21。0.6.1 は wheel の LICENSE が 0.6.0 と同じ本文で、記録は 0.6.1 に替えた。2026-12-30） |
 | `wrapt` 1.17.3 | agent | メタデータ `BSD` | `BSD-2-Clause` |
 | `pyasn1_modules` 0.4.2 | agent | メタデータ `BSD` | `BSD-2-Clause` |
 | `packaging` 25.0 | agent | 分類子 `Apache Software License; BSD License` | `Apache-2.0 OR BSD-2-Clause`（`LICENSE` が LICENSE.APACHE か LICENSE.BSD のどちらかと書く） |

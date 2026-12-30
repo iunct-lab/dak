@@ -389,7 +389,7 @@ async def _mcp_inspection_errors(spec: Mapping[str, Any], parsed: Any) -> List[D
             # No redirects: an allowed URL must not lead the agent to another host.
             async with httpx2.AsyncClient(timeout=timeout, follow_redirects=False) as http_client, \
                     streamable_http_client(spec["url"].strip(), http_client=http_client,
-                                           terminate_on_close=False) as (read, write, _):
+                                           terminate_on_close=False) as (read, write):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
                     result = await session.call_tool(spec["tool"], arguments={"data": parsed})

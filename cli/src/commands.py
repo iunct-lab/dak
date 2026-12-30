@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 from typing import List, Optional, Dict, Callable
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 from rich.panel import Panel
 from rich.prompt import Prompt
@@ -39,7 +40,7 @@ class CommandRegistry:
         if handler:
             handler(ctx, args)
         else:
-            ctx.console.print(f"[yellow]Unknown command: {name}[/yellow]")
+            ctx.console.print(f"[yellow]Unknown command: {escape(name)}[/yellow]")
 
 # Global registry
 registry = CommandRegistry()
@@ -99,7 +100,7 @@ def load_markdown_commands(ctx: CommandContext):
                 registry.register(command_name, description, create_handler(prompt_content))
                 
             except Exception as e:
-                ctx.console.print(f"[red]Error loading command {md_file}: {e}[/red]")
+                ctx.console.print(f"[red]Error loading command {escape(str(md_file))}: {escape(str(e))}[/red]")
 
 # --- Standard Commands ---
 
@@ -123,15 +124,15 @@ def list_sessions(ctx: CommandContext, args: List[str] = None):
         for idx, s in enumerate(sessions, 1):
             table.add_row(
                 str(idx),
-                s["session_id"],
-                s["last_message"],
+                escape(s["session_id"] or ""),
+                escape(s["last_message"] or ""),
                 str(s.get("message_count", "N/A"))
             )
         
         ctx.console.print(table)
         return sessions
     except Exception as e:
-        ctx.console.print(f"[red]Error fetching history:[/red] {e}")
+        ctx.console.print(f"[red]Error fetching history:[/red] {escape(str(e))}")
         return None
 
 def resume_session(ctx: CommandContext, args: List[str] = None):
@@ -162,29 +163,29 @@ def resume_session(ctx: CommandContext, args: List[str] = None):
 
     if session_id:
         ctx.client.session_id = session_id
-        ctx.console.print(f"[green]Resumed session:[/green] [bold]{session_id}[/bold]")
+        ctx.console.print(f"[green]Resumed session:[/green] [bold]{escape(session_id)}[/bold]")
 
 def show_session_history(ctx: CommandContext, session_id: str):
     """Show details of a specific chat session."""
     try:
-        with ctx.console.status(f"[bold green]Fetching session {session_id}..."):
+        with ctx.console.status(f"[bold green]Fetching session {escape(session_id)}..."):
             data = ctx.client.get_session_history(session_id)
         
         messages = data.get("messages", [])
         if not messages:
-            ctx.console.print(f"[yellow]No messages found for session {session_id}.[/yellow]")
+            ctx.console.print(f"[yellow]No messages found for session {escape(session_id)}.[/yellow]")
             return
 
-        ctx.console.print(Panel(f"Session: [bold]{session_id}[/bold]", style="blue"))
+        ctx.console.print(Panel(f"Session: [bold]{escape(session_id)}[/bold]", style="blue"))
         for msg in messages:
             role = msg.get("role", "unknown")
             content = msg.get("content", "")
             color = "green" if role == "user" else "blue"
-            ctx.console.print(f"[{color}][bold]{role.upper()}:[/bold] {content}[/{color}]")
+            ctx.console.print(f"[{color}][bold]{escape(role.upper())}:[/bold] {escape(str(content))}[/{color}]")
             ctx.console.print()
 
     except Exception as e:
-        ctx.console.print(f"[red]Error:[/red] {e}")
+        ctx.console.print(f"[red]Error:[/red] {escape(str(e))}")
 
 def delete_session(ctx: CommandContext, session_id: str, confirm: bool = True):
     """Delete a specific chat session."""
@@ -192,11 +193,11 @@ def delete_session(ctx: CommandContext, session_id: str, confirm: bool = True):
         if confirm:
             pass # Assumed handled by caller
 
-        with ctx.console.status(f"[bold red]Deleting session {session_id}..."):
+        with ctx.console.status(f"[bold red]Deleting session {escape(session_id)}..."):
             ctx.client.delete_session(session_id)
-        ctx.console.print(f"[green]Session {session_id} deleted successfully.[/green]")
+        ctx.console.print(f"[green]Session {escape(session_id)} deleted successfully.[/green]")
     except Exception as e:
-        ctx.console.print(f"[red]Error:[/red] {e}")
+        ctx.console.print(f"[red]Error:[/red] {escape(str(e))}")
 
 def show_help(ctx: CommandContext, args: List[str] = None):
     """Show available commands."""
@@ -218,15 +219,15 @@ def clear_screen(ctx: CommandContext, args: List[str] = None):
     
     user = ctx.config.get_user()
     ctx.console.print(Panel(
-        f"Welcome to DAK CLI Chat, [bold]{user}[/bold]!\n"
-        f"Session ID: [bold cyan]{ctx.client.session_id}[/bold cyan]\n"
+        f"Welcome to DAK CLI Chat, [bold]{escape(str(user))}[/bold]!\n"
+        f"Session ID: [bold cyan]{escape(ctx.client.session_id)}[/bold cyan]\n"
         "Type '/help' for commands, or 'exit' to quit.", 
         title="DAK Chat", 
         border_style="green"
     ))
 
 def show_current_session(ctx: CommandContext, args: List[str] = None):
-    ctx.console.print(f"[blue]Current Session ID:[/blue] [bold]{ctx.client.session_id}[/bold]")
+    ctx.console.print(f"[blue]Current Session ID:[/blue] [bold]{escape(ctx.client.session_id)}[/bold]")
 
 def exit_chat(ctx: CommandContext, args: List[str] = None):
     raise KeyboardInterrupt

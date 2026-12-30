@@ -61,9 +61,9 @@ reviewed = "2026-10-21"
 
 [[verified]]
 package = "sqlparse"
-version = "0.6.0"
+version = "0.6.1"
 license = "BSD-3-Clause"
-reviewed = "2026-10-21"
+reviewed = "2026-12-30"
 
 [[verified]]
 package = "wrapt"

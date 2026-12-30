@@ -4,7 +4,8 @@
   PAYMENT-SIGNATURE, asks its facilitator (/verify, /settle, over HTTP) and answers 200
 - the facilitator: POST /verify checks the payer's signature and the accepted requirement,
   POST /settle answers a fixed transaction (nothing is sent anywhere)
-- the Solana RPC: POST /rpc answers getAccountInfo (an SPL mint, 6 decimals) and getLatestBlockhash
+- the Solana RPC: POST /rpc answers getGenesisHash (devnet's), getAccountInfo (an SPL mint,
+  6 decimals) and getLatestBlockhash
 
 GET /stats counts requests per path; POST /reset clears them. The payee and fee-payer keys
 are made at startup; no key is in the repository. Nothing here reaches a real network.
@@ -22,6 +23,7 @@ from solders.transaction import VersionedTransaction
 # so it passes the agent's destination check (agent/dak_agent/outbound_url.py) without an allowlist
 RESOURCE_URL = "http://paid.x402.test:8080/paid"
 SOLANA_DEVNET = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"
+DEVNET_GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
 USDC_DEVNET_MINT = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
 TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
 BLOCKHASH = "EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N"
@@ -133,7 +135,9 @@ async def rpc(request: Request):
     req = await request.json()
     _count(f"/rpc:{req.get('method')}")
     context = {"slot": 1}
-    if req.get("method") == "getAccountInfo":
+    if req.get("method") == "getGenesisHash":
+        result = DEVNET_GENESIS
+    elif req.get("method") == "getAccountInfo":
         data = bytearray(82)
         data[44] = 6  # decimals
         result = {

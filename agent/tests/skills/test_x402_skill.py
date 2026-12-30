@@ -15,6 +15,9 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from conftest import BLOCKHASH
+from solders.hash import Hash
+from solders.transaction import VersionedTransaction
 
 from dak_agent import outbound_url
 from dak_agent.permission import DEFAULT_RULES, PERSISTED_ALLOW_KEY, PermissionPlugin
@@ -394,6 +397,36 @@ def test_pay_x402_without_key_sends_nothing(paid_server, wallet, monkeypatch):
 
     assert out == "SOLANA_PRIVATE_KEY is not set. Nothing was paid."
     assert len(paid_server.requests) == 1 and wallet["calls"] == []
+
+
+def test_pay_x402_rpc_with_other_genesis_sends_nothing(paid_server, wallet):
+    wallet["genesis_hash"] = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"  # mainnet
+    ctx = _ConfirmContext(state={})
+    tools.fetch_url(URL, ctx)
+
+    out = _call_through_permission(ctx, True)
+
+    assert out.startswith("Not paid:") and "not Solana devnet" in out
+    assert _signed(paid_server) == []
+    assert wallet["calls"] == ["getGenesisHash"]
+    assert len(ctx.state["dak_x402_requirements"][URL]) == 1
+
+
+def test_pay_x402_signs_with_rpc_blockhash_not_server_recent_blockhash(paid_server, wallet, monkeypatch):
+    required = json.loads(json.dumps(PAYMENT_REQUIRED))
+    required["accepts"][0]["extra"]["recentBlockhash"] = str(Hash.new_unique())
+    monkeypatch.setitem(PAYMENT_REQUIRED, "accepts", required["accepts"])
+    ctx = _ConfirmContext(state={})
+    tools.fetch_url(URL, ctx)
+
+    out = _call_through_permission(ctx, True)
+
+    assert out.startswith("HTTP 200")
+    [signed] = _signed(paid_server)
+    payload = json.loads(base64.b64decode(signed.headers["PAYMENT-SIGNATURE"]))
+    tx = VersionedTransaction.from_bytes(base64.b64decode(payload["payload"]["transaction"]))
+    assert str(tx.message.recent_blockhash) == BLOCKHASH
+    assert payload["accepted"] == required["accepts"][0]
 
 
 def test_x402_skill_lists_pay_x402():
