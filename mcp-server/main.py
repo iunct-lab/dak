@@ -21,7 +21,7 @@ from mcp.server.extension import Extension, MethodBinding
 from mcp.server.mcpserver import AcceptedElicitation, Context, Elicit, ElicitationResult, MCPServer, Resolve
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.shared.exceptions import MCPError
-from mcp_types import INVALID_PARAMS, RequestParams
+from mcp_types import INVALID_PARAMS, RequestParams, ToolAnnotations
 from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE, TransportSecuritySettings
 from pydantic import BaseModel, Field, ValidationError, WithJsonSchema
 from starlette.applications import Starlette
@@ -103,9 +103,16 @@ class ToolCallLogMiddleware(ServerMiddleware):
 _TOOLS = []
 
 
-def _tool(fn):
-    _TOOLS.append(fn)
-    return fn
+def _tool(fn=None, *, annotations: ToolAnnotations | None = None):
+    def register(fn):
+        _TOOLS.append((fn, annotations))
+        return fn
+
+    return register if fn is None else register(fn)
+
+
+_READ_ONLY = ToolAnnotations(read_only_hint=True)
+_IDEMPOTENT = ToolAnnotations(idempotent_hint=True)
 
 
 # Output bounds: an unbounded tool result (a whole file, a recursive listing)
@@ -281,7 +288,7 @@ def _shown(path: str, base: str, found: str) -> str:
     return path if found == base else os.path.join(path, os.path.relpath(found, base))
 
 
-@_tool
+@_tool(annotations=_READ_ONLY)
 async def deep_think(thought: str) -> str:
     """
     A tool for deep thinking and complex reasoning.
@@ -290,7 +297,7 @@ async def deep_think(thought: str) -> str:
     """
     return thought
 
-@_tool
+@_tool(annotations=_READ_ONLY)
 async def read_file(path: str, offset: int = 0, limit: int = 0, ctx: Context | None = None) -> str:
     """
     Read the content of a file. For large files, read a range of lines.
@@ -331,7 +338,7 @@ async def read_file(path: str, offset: int = 0, limit: int = 0, ctx: Context | N
     return (f"{shown}\n\n[truncated: {len(text) - len(shown)} more chars.{cut} The file has {total_lines} lines; "
             f"call read_file(path, offset={next_line}, limit=<lines>) to continue.]")
 
-@_tool
+@_tool(annotations=_IDEMPOTENT)
 async def write_file(path: str, content: str, ctx: Context | None = None) -> str:
     """
     Write content to a file. Overwrites existing content.
@@ -345,7 +352,7 @@ async def write_file(path: str, content: str, ctx: Context | None = None) -> str
     except Exception as e:
         return f"Error writing file: {e}"
 
-@_tool
+@_tool(annotations=_READ_ONLY)
 async def list_files(path: str = ".", ctx: Context | None = None) -> str:
     """
     List files and directories in a given path.
@@ -408,7 +415,7 @@ async def run_command(command: str, ctx: Context | None = None) -> str:
     except Exception as e:
         return f"Error executing command: {e}"
 
-@_tool
+@_tool(annotations=_READ_ONLY)
 async def search_files(pattern: str, path: str = ".", ctx: Context | None = None) -> str:
     """
     Search for files matching a glob pattern.
@@ -432,7 +439,7 @@ async def search_files(pattern: str, path: str = ".", ctx: Context | None = None
     except Exception as e:
         return f"Error searching files: {e}"
 
-@_tool
+@_tool(annotations=_READ_ONLY)
 async def grep(pattern: str, path: str = ".", glob_pattern: str = "*", ignore_case: bool = False,
                ctx: Context | None = None) -> str:
     """
@@ -556,7 +563,7 @@ def _walk_instruction_dirs(path: str) -> list[str]:
     return dirs
 
 
-@_tool
+@_tool(annotations=_READ_ONLY)
 async def get_project_instructions(path: str = ".") -> str:
     """
     Read the project's instruction files (AGENTS.md, else CLAUDE.md, else
@@ -625,7 +632,7 @@ async def save_memory(text: str, scope: str = "project") -> str:
     return f"Saved to {scope} memory ({len(text)} chars)."
 
 
-@_tool
+@_tool(annotations=_READ_ONLY)
 async def load_memory(scope: str = "") -> str:
     """
     Read the saved memory, capped at MCP_MEMORY_MAX_CHARS (the newest part is kept).
@@ -950,8 +957,8 @@ def create_app() -> Starlette:
     if os.getenv("MCP_EXPERIMENTAL_EVENTS") == "true":
         extensions.append(WorkspaceEventsExtension())
     server = MCPServer("dak-agent-mcp", middleware=[ToolCallLogMiddleware()], extensions=extensions)
-    for fn in _TOOLS:
-        server.add_tool(fn)
+    for fn, annotations in _TOOLS:
+        server.add_tool(fn, annotations=annotations)
     if os.getenv("MCP_EXPERIMENTAL_MRTR") == "true":
         server.add_tool(confirm_probe)
     if max_inline:

@@ -152,7 +152,8 @@ app = App(
     # FileUploadPlugin after the permission check (a file is looked up only for an allowed call)
     # and before ContextHarnessPlugin, which keeps a copy of the whole model request and cuts it.
     plugins=[permission_plugin, FileUriPlugin(), FileUploadPlugin(mcp_url)] + (
-        [ContextHarnessPlugin(harness_settings, formatted_model_name, peers_available=bool(a2a_sub_agents))]
+        [ContextHarnessPlugin(harness_settings, formatted_model_name, peers_available=bool(a2a_sub_agents),
+                              default_mcp_url=mcp_url)]
         if use_harness else []),
     events_compaction_config=make_compaction_config(harness_settings, llm=model) if use_harness else None,
 )

@@ -62,10 +62,11 @@ from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
 from google.adk.plugins.base_plugin import BasePlugin
 from google.adk.tools import FunctionTool
+from google.adk.tools.mcp_tool.mcp_tool import McpTool
 from google.genai import types
 from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 
-from . import builtin_tools, hooks, profiles
+from . import builtin_tools, hooks, permission, profiles
 from .config import get_litellm_model_name
 from .mode_manager import ModeManager
 
@@ -1586,14 +1587,48 @@ def ensure_user_query(llm_request) -> bool:
     return True
 
 
+# What ADK's McpTool.run_async answers, instead of raising, when a call ended in an exception.
+_MCP_FAILURE_PREFIXES = ("MCP tool execution failed: ", "Unexpected error during MCP tool execution: ")
+# The one failure known to come before the request was sent.
+_MCP_NOT_SENT = "Failed to create MCP session"
+
+
+def _lost_mcp_response(tool, result, default_mcp_url: str) -> Optional[dict]:
+    """The observation for an MCP call that got no response, so the tool may have run; None for any
+    other result. Only the default server's annotations say a retry is safe."""
+    if not isinstance(tool, McpTool) or not isinstance(result, dict) or set(result) != {"error"}:
+        return None
+    error = result["error"]
+    if not isinstance(error, str):
+        return None
+    prefix = next((p for p in _MCP_FAILURE_PREFIXES if error.startswith(p)), None)
+    if prefix is None or error[len(prefix):].startswith(_MCP_NOT_SENT):
+        return None
+    lost = {
+        "observation": "tool_outcome_unknown",
+        "tool": tool.name,
+        "error": error,
+        "hint": "No result came back. The tool may have already run, or may still be running; "
+                "check its effect before calling it again.",
+    }
+    annotations = tool.raw_mcp_tool.annotations
+    if (permission.tool_source(tool, default_mcp_url) == "default" and annotations is not None
+            and (annotations.read_only_hint or annotations.idempotent_hint)):
+        lost["retry_safe"] = True
+        lost["hint"] = ("No result came back. The server declares this tool read-only, or safe to repeat, "
+                        "so you may retry it with the same arguments.")
+    return lost
+
+
 class ContextHarnessPlugin(BasePlugin):
     """App-wide plugin implementing the tool-call guard, the tool-output budget
     and the request guard."""
 
     def __init__(self, settings: HarnessSettings, default_model_name: str, name: str = "dak_context_harness",
-                 peers_available: bool = False):
+                 peers_available: bool = False, default_mcp_url: str = ""):
         super().__init__(name=name)
         self.settings = settings
+        self._default_mcp_url = default_mcp_url
         self.peers_available = peers_available  # A2A peers to hand a broad read to
         self._default_model_name = default_model_name
         self._settings_cache: Dict[str, HarnessSettings] = {default_model_name: settings}
@@ -1753,6 +1788,9 @@ class ContextHarnessPlugin(BasePlugin):
             return {"observation": "hook_rewrote_input", **rewrite, "result": result} if rewrite else None
         if isinstance(result, dict) and (result.get("isError") is True or result.get("is_error") is True):
             ran = False  # an MCP tool reports failure without raising
+        lost = _lost_mcp_response(tool, result, self._default_mcp_url)
+        if lost is not None:
+            ran = False
         output_rewritten = False
         if ran:  # PostToolUse audits a tool that ran and succeeded, not a call something else answered
             async for outcome in self._run_hooks("PostToolUse", tool_name, tool_args, tool_context, result=result):
@@ -1764,6 +1802,10 @@ class ContextHarnessPlugin(BasePlugin):
                     output_rewritten = True
                     break
         budgeted = await self._apply_budget(tool_name, tool_context, result)
+        if lost is not None:  # outside the budget, so a long error cannot cut the observation away
+            if budgeted is not None:  # its hint asks for a narrower call; the observation's own hint stands
+                lost["error"] = {k: v for k, v in budgeted.items() if k != "hint"}
+            budgeted = lost
         if not output_rewritten and not rewrite:
             return budgeted
         # The budget sees the tool's own result (MCP shape, media, isError); the wrappers go outside it.

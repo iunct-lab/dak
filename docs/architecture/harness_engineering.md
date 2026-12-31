@@ -35,7 +35,7 @@ request (41039 tokens) exceeds the available context size (32768 tokens)
 | 計画 / TODO | `write_todos` | `PlanReActPlanner` / `BuiltInPlanner` | `planner`（確認必須・状態に残らない） |
 | サブエージェント（コンテキスト分離） | `task` ツール | `AgentTool`（子エージェントを独立コンテキストで実行し結果だけ返す） | A2A peer に加え、調査用の `AgentTool`（`dak_explorer`）を実装。§3 の「調査サブエージェント」 |
 | スキル（段階的開示） | Skills | `SkillToolset`（list/search/load skill、resource、script） | 独自 `SkillRegistry` + `enable_skill` |
-| ツール失敗からの回復 | リトライ / 自己修正 | `ReflectAndRetryToolPlugin` | `on_tool_error` で観測値化 + §3 の 0（繰り返しのガード）。未知のツール名は `{"observation": "unknown_tool", "candidates"}`（`difflib` で近い名前を最大 3 つ）。ReflectAndRetry は不採用（`docs/design/reflect_retry_plugin.md`） |
+| ツール失敗からの回復 | リトライ / 自己修正 | `ReflectAndRetryToolPlugin` | `on_tool_error` で観測値化 + §3 の 0（繰り返しのガード）。未知のツール名は `{"observation": "unknown_tool", "candidates"}`（`difflib` で近い名前を最大 3 つ）。ReflectAndRetry は不採用（`docs/design/reflect_retry_plugin.md`）。応答を得られなかった MCP の呼び出しは `{"observation": "tool_outcome_unknown"}`（§3 の「応答を失った MCP の呼び出し」） |
 | プロンプトキャッシュ | Anthropic cache | `ContextCacheConfig`（2.8 で Anthropic のキャッシュブレークポイント対応） | 未使用 |
 | 中断・再開 | チェックポイント | `ResumabilityConfig` | 未使用 |
 | ベンダ製ハーネスの取り込み | — | `google.adk.labs.antigravity.AntigravityAgent`（Antigravity SDK の harness を ADK ノードとして包む。labs 扱い・Gemini 前提） | 不採用（マルチプロバイダ/ローカル LLM という憲章と合わない） |
@@ -349,6 +349,27 @@ MRTR（MCP 2026-07-28、SEP-2322）との対応: 保留の 1 件 ↔ `InputRequi
 
 確認を求めるのは、`PermissionPlugin` の規則が `ask` になる MCP のツール（既定の MCP サーバの書き込み・コマンドなど。`agent/dak_agent/permission.py` の `DEFAULT_RULES`）と、`DAK_PLANNER_REQUIRE_CONFIRMATION=true` のときの `planner`。どちらも同じ `adk_request_confirmation` の形なので、一覧と reply は区別しない。拒否は `PermissionPlugin` も ADK と同じ固定文言で返すので、理由は同じ `_restore_reject_reason` でモデルに届く。
 
+### 応答を失った MCP の呼び出し（`tool_outcome_unknown`）
+
+`tools/call` の応答が失われたとき、ツールはもう動いたかもしれず、もう一度呼ぶと追記・コマンド・送信が 2 回起きうる
+（MCP の仕様 2026-07-28 版: https://modelcontextprotocol.io/specification/2026-07-28/server/tools ）。
+ADK の `McpTool.run_async` は呼び出しの例外を投げず、`{"error": "MCP tool execution failed: …"}` か
+`{"error": "Unexpected error during MCP tool execution: …"}` に変える（google-adk 2.13.0 の
+`google/adk/tools/mcp_tool/mcp_tool.py`）ので、`on_tool_error_callback` は通らない。
+`ContextHarnessPlugin.after_tool_callback` が `McpTool` のこの形の結果を次の Observation に置き換える
+（`agent/dak_agent/harness.py` の `_lost_mcp_response`）。
+
+```json
+{"observation": "tool_outcome_unknown", "tool": "...", "error": "（元の文）", "hint": "（動いたかもしれないので、呼び直す前に結果を確かめる。英語）"}
+```
+
+- **どれを「分からない」にするか**: 上の 2 つの接頭辞で始まる `error` だけの結果のうち、後ろが `Failed to create MCP session` で始まるもの（接続を作れず、送っていない）を除く全部。文で「送る前」と確かめられるのはこれだけなので、失われたときの文は並べない（並べ漏れると「失敗した」と読める側に倒れる）。このため、JSON-RPC のエラーのように動いていない呼び出しも「分からない」になりうる。元の文を `error` に残す。切断・途中で切断・時間切れ・502 が `tool_outcome_unknown` になり、接続を作れない失敗・`isError: true`・成功の結果は変わらないことを、旧仕様と 2026-07-28 版の両方で、本物の `McpToolset` と偽のサーバで固定する（`agent/tests/test_mcp_lost_response.py` の `test_lost_response_is_reported_as_unknown`・`test_unchanged_results_*`）。ADK の文が変われば、このテストが落ちる
+- **`retry_safe`**: ツールの注釈の `readOnlyHint` か `idempotentHint` が真で、ツールが既定の MCP サーバ（`MCP_SERVER_URL`。`agent/dak_agent/agent.py` が `default_mcp_url` で渡し、`agent/dak_agent/permission.py` の `tool_source` が `default` と判定する）のものなら、`"retry_safe": true` を足し、`hint` を「同じ引数でやり直してよい」に替える。ほかのサーバ（呼び出し元が渡したもの、`agent_config.d/` に足したもの）の注釈は使わない。サーバにつなぐことは、その注釈を信頼することを意味せず、仕様も注釈をヒントとして使うのを信頼するサーバに限っている（`test_retry_safe_*`）
+- **DAK はやり直しも停止もしない**。決めるのはエージェント（`AGENTS.md` の LLM Autonomy）。`retry_safe` は権限の判定にも使わない
+- PostToolUse の hook は起動せず、PreToolUse が引数を書き換えていれば `hook_rewrote_input` の `result` にこの Observation が入る（`test_hook_*`）
+- ツール出力の上限は元の `error` にだけかける。長くて超えると `error` がほかの結果と同じ切り詰めの形（`result` にプレビュー、`truncated: true`。呼び直しを勧める内側の `hint` は除く）になり、`observation` と外側の `hint` は残る（`test_lost_response_with_a_long_error_stays_an_observation`）
+- `DAK_CONTEXT_HARNESS=false` ではプラグインが無いので、ADK の `error` がそのまま届く
+
 ### hooks（PreToolUse / PostToolUse / Stop）
 
 運用者がコードを触らずに、ツール呼び出しを監査・拒否・書き換えできる口。既定は無し（`DAK_HOOKS` を設定したときだけ起動する）。
@@ -387,7 +408,7 @@ MRTR（MCP 2026-07-28、SEP-2322）との対応: 保留の 1 件 ↔ `InputRequi
 - PreToolUse は実行ガード（反復・回数・時間）のあとに起動する。ガードが止めた呼び出しでは起動しない
 - `updatedInput` は ADK が渡した引数をその場で書き換えるので、ツールは ADK の通常の経路で動く（エラーは `on_tool_error` を通る）。PostToolUse には書き換え後の引数が届く
 - 書き換えた引数は `PermissionPlugin` で評価し直さない（`PermissionPlugin` は書き換えの前に元の引数で評価済み）。hook は運用者の設定で、`agent_config.yaml` の規則と同じく信頼する（Claude Code でも hook の `allow` は権限の確認を飛ばす）。規則で止めたい入力へ書き換える hook を置かない
-- PostToolUse は、ツールが動いて成功した呼び出しだけで起動する（Claude Code の PostToolUse と同じく失敗は対象外）。起動しないのは、`PermissionPlugin` が拒否・承認待ちにした呼び出し、ガード・PreToolUse が止めた呼び出し、ツールが例外で終わった呼び出し、MCP のツールが `isError: true` を返した呼び出し、ADK の確認（`require_confirmation`、`DAK_PLANNER_REQUIRE_CONFIRMATION=true` の `planner`）が確認待ち・拒否で答えた呼び出し、`read_tool_output`（ハーネス自身のページ送り）
+- PostToolUse は、ツールが動いて成功した呼び出しだけで起動する（Claude Code の PostToolUse と同じく失敗は対象外）。起動しないのは、`PermissionPlugin` が拒否・承認待ちにした呼び出し、ガード・PreToolUse が止めた呼び出し、ツールが例外で終わった呼び出し、MCP のツールが `isError: true` を返した呼び出し、応答を得られなかった MCP の呼び出し（`tool_outcome_unknown`。上の「応答を失った MCP の呼び出し」）、ADK の確認（`require_confirmation`、`DAK_PLANNER_REQUIRE_CONFIRMATION=true` の `planner`）が確認待ち・拒否で答えた呼び出し、`read_tool_output`（ハーネス自身のページ送り）。接続を作れず `tools/call` を送れなかった呼び出しは `error` の結果のままで、この並びに入らない（PostToolUse は起動する）
 - 確認待ち・拒否で答えた呼び出しには書き換えの包みもかけない（拒否の理由はエージェントの `_restore_reject_reason` が返す。確認のあとの呼び直しでは PreToolUse がもう一度書き換える）。`read_tool_output` の引数の書き換えは、ツール出力の上限をかけずに `hook_rewrote_input` で包む
 - **Stop は監査・通知専用で、止められない。** ADK の `after_run_callback` は戻り値が `None` 固定で、Claude Code の Stop hook のように拒否してエージェントを続けさせることができない。拒否やエラーが返っても警告をログに出すだけ。ADK は実行がエラーで終わったときは `after_run_callback` を呼ばないので、Stop も起動しない（全実行の記録には使えない）。Stop は最後のイベントの後、応答のストリームを閉じる前に動くので、遅い hook はその間ストリームを開いたままにする（`timeout` を短くする）
 - 検証: `agent/tests/test_hooks.py`（読み込み・exit 2・JSON の拒否・書き換え・タイムアウト・Claude Code 用スクリプトの互換）、`agent/tests/test_harness.py::TestContextHarnessPluginHooks`（結線、Stop がブロックしないこと）

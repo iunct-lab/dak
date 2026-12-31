@@ -84,6 +84,21 @@ class TestModernProtocol(unittest.TestCase):
         seen = seen_first + seen_second
         self.assertTrue(all(status == 200 and sid is None for _, status, sid in seen), seen)
 
+    def test_tool_annotations(self):
+        """Hints a caller can use to decide on a retry; set equality, so a tool gaining one by mistake fails too."""
+        async def run():
+            app = main.create_app()
+            async with app.router.lifespan_context(app), _modern_client(app, []) as client:
+                return await client.list_tools()
+
+        hints = {t.name: t.annotations for t in asyncio.run(run()).tools if t.annotations}
+        self.assertEqual(
+            {name for name, a in hints.items() if a.read_only_hint},
+            {"deep_think", "read_file", "list_files", "search_files", "grep",
+             "get_project_instructions", "load_memory"},
+        )
+        self.assertEqual({name for name, a in hints.items() if a.idempotent_hint}, {"write_file"})
+
 
 if __name__ == "__main__":
     unittest.main()
