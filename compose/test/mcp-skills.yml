@@ -1,0 +1,49 @@
+services:
+  # tests/integration/test_mcp_skills.py: an MCP server that distributes a skill (the Skills
+  # extension io.modelcontextprotocol/skills) and an agent that lists and enables such skills
+  # (MCP_EXPERIMENTAL_SKILLS). The default agent does not.
+  # No image is built here: both services run the image the default `agent` service builds (it
+  # holds mcp and uvicorn).
+  mcp-skills-server:
+    image: ${COMPOSE_PROJECT_NAME}-agent
+    pull_policy: never
+    command: ["uv", "run", "python", "/srv/app.py"]
+    ports:
+      - "127.0.0.1:8095:8000"
+    volumes:
+      - ./tests/integration/skills_server/app.py:/srv/app.py:ro
+    healthcheck:
+      # GET /mcp answers 4xx without a proper MCP handshake; any HTTP response means the server is up
+      test: ["CMD", "python", "-c", "import urllib.request, urllib.error\ntry:\n    urllib.request.urlopen('http://localhost:8000/mcp')\nexcept urllib.error.HTTPError:\n    pass"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 10s
+
+  agent-mcp-skills:
+    image: ${COMPOSE_PROJECT_NAME}-agent
+    pull_policy: never
+    ports:
+      - "127.0.0.1:8025:8000"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - DATABASE_URL=postgresql://username:${POSTGRES_PASSWORD}@postgres:5432/postgres
+      - SESSION_SERVICE_URI=postgresql+asyncpg://username:${POSTGRES_PASSWORD}@postgres:5432/postgres
+      - MCP_SERVER_URL=http://mcp-server:8000/mcp
+      - MODEL_NAME=openai/fake-mcp-skills
+      - OPENAI_API_BASE=http://fake-llm:8080/v1
+      - OPENAI_API_KEY=dummy
+      - MCP_EXPERIMENTAL_SKILLS=true
+    volumes:
+      - ./tests/integration/skills_server/skills-server.yaml:/app/agent_config.d/mcp_servers/skills-server.yaml:ro
+    depends_on:
+      postgres: {condition: service_started}
+      fake-llm: {condition: service_started}
+      mcp-server: {condition: service_started}
+      mcp-skills-server: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/list-apps')"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 20s

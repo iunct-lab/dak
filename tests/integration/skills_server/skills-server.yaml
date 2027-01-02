@@ -1,0 +1,5 @@
+# Mounted into agent-mcp-skills as agent_config.d/mcp_servers/skills-server.yaml
+# (compose/test/mcp-skills.yml).
+name: "skills-server"
+url: "http://mcp-skills-server:8000/mcp"
+type: "http"

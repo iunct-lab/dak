@@ -152,6 +152,7 @@ Get agent capabilities.
 | `SESSION_SERVICE_URI` | No | `postgresql://...` | PostgreSQL connection string |
 | `MCP_SERVER_URL` | No | `http://mcp-server:8000/mcp` | MCP Server URL |
 | `MCP_EXPERIMENTAL_EVENTS` | No | - | `true` gives the agent a `poll_events` tool that sends one MCP `events/poll` (Events extension, experimental) to the default MCP server per call, to learn which workspace files changed. Nothing polls in the background. Unset = no tool |
+| `MCP_EXPERIMENTAL_SKILLS` | No | - | `true` adds the skills that connected MCP servers distribute (Skills extension, Beta) to `list_skills`; `enable_skill` asks the user before reading one. The server's text is untrusted input. Unset = off. See `docs/agent_skills.md` |
 | `NEXTAUTH_SECRET` | No | - | NextAuth.js secret for JWT validation |
 | `LANGFUSE_PUBLIC_KEY` | No | - | Langfuse public key for monitoring |
 | `LANGFUSE_SECRET_KEY` | No | - | Langfuse secret key for monitoring |
