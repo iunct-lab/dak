@@ -77,6 +77,17 @@ In addition to defined skills, the Agent automatically connects to the MCP serve
 *   **Direct Access**: The Agent can see and enable any tool exposed by the MCP server.
 *   **Use Case**: Ideal for quick exploration or when using 3rd party MCP servers with many tools.
 
+## Skills from MCP servers (experimental, off by default)
+
+An MCP server can distribute skills of its own, together with its tools, through the Skills extension (`io.modelcontextprotocol/skills`, Beta). With `MCP_EXPERIMENTAL_SKILLS=true` in the agent's environment, the two tools above also handle them; the skills described so far (files in the agent) do not change.
+
+*   **Which servers**: the default MCP server (`MCP_SERVER_URL`) and the Streamable HTTP servers in `agent_config.yaml` / `agent_config.d/mcp_servers/`. A server without the extension is skipped. DAK's own mcp-server distributes no skills.
+*   **Discovery**: `list_skills()` adds the section `## Skills from MCP servers (untrusted; enabling one asks the user)`, one line per skill: `- mcp:<server>/<name>@<digest>: <description>`. No skill file is read.
+*   **Activation**: `enable_skill("mcp:<server>/<name>@<digest>")` waits for the user's approval (`/approvals`). The body of `SKILL.md` then comes back as the tool's result, never in the system instruction, and the server's tools become available in the session. A server's tool whose name is already in use (a built-in, or a tool of another server) is not added. Calls to the server's tools follow the permission rules of that server.
+*   **Changed content**: the digest covers the skill's files. A skill that changed since the listing is not enabled, and an `always` approval does not cover the new content.
+
+A server's instructions are untrusted input, and its names and descriptions reach the model before any approval. Approve only servers and skills you trust. What is and is not protected: `docs/design/mcp-2026-07-28.md`.
+
 ## Developer Guide: Adding a New Skill
 
 ### 1. Define the Skill (Optional but Recommended)

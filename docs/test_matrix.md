@@ -115,6 +115,14 @@ service (`environment`, `depends_on` in the map form, `volumes`) go into one new
 **Expected Behavior** (`tests/integration/test_mcp_events.py`, read from the agent's `poll_events` function responses):
 - The first `poll_events` only starts watching (`started: true`, no events). After another client writes a file through the 2026-07-28 `tools/call write_file` on `mcp-server-events`, the next `poll_events` of the same session returns that file's path.
 
+### 8. MCP Skills extension
+**Configuration** (`compose/test/mcp-skills.yml`): `mcp-skills-server` (`tests/integration/skills_server/app.py`, one skill `greeting` and one tool `greet`, host port 8095) and `agent-mcp-skills` (host port 8025, `MCP_EXPERIMENTAL_SKILLS=true`, model `openai/fake-mcp-skills`, the server added to `agent_config.d/mcp_servers/`). Both run the image of the default `agent`.
+
+**Expected Behavior** (`tests/integration/test_mcp_skills.py`, read from the agent's function responses, `/approvals` and the fake LLM's request log):
+- `list_skills` shows `mcp:skills-server/greeting@<digest>` and its description. `enable_skill` of that id waits in `/approvals`.
+- Approved `once`: the body is in the tool result and in no system instruction; the next `greet` call waits for its own approval and returns the server's reply.
+- Rejected: the model receives neither the body nor `greet`.
+
 ## Browser Verification Plan (Manual/Agentic)
 
 The following scenarios must be verified via the BFF web UI (`http://localhost:8002`) to ensure the user experience is correct.

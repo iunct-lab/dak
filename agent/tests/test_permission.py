@@ -561,3 +561,16 @@ def test_save_uploaded_file_is_confirmed_every_time_and_matched_by_its_path():
     # An operator's path rule reaches it, as for write_file.
     deny_env = DEFAULT_RULES + [Rule("default", "save_uploaded_file", "*.env", "deny")]
     assert evaluate(deny_env, "default", "save_uploaded_file", {"path": ".env", "file": {"id": "file-1"}}) == "deny"
+
+
+def test_enable_skill_asks_only_for_mcp_skills():
+    def decide(name, state=None):
+        return evaluate(DEFAULT_RULES, "local", "enable_skill", {"skill_name": name}, always_approvals(state or {}))
+
+    assert decide("filesystem") == "allow"
+    old, new = ("mcp:hello/greeting@" + c * 32 for c in "ab")
+    assert decide(old) == "ask"
+    state = {}
+    record_always_approval(state, "local", "enable_skill", {"skill_name": old})
+    assert decide(old, state) == "allow"
+    assert decide(new, state) == "ask"  # the content, and so the digest, changed

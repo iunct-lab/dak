@@ -24,7 +24,7 @@ from google.adk.plugins.base_plugin import BasePlugin
 from google.adk.tools.mcp_tool.mcp_tool import McpTool
 from opentelemetry import trace
 
-from . import enforcer
+from . import enforcer, mcp_skills
 from .call_config import ALLOWED_MCP_URLS_ENV, mcp_url_allowed
 
 
@@ -63,6 +63,8 @@ def subject(tool_name: str, args: Mapping[str, Any]) -> str:
         return str(args.get("path", "."))
     if tool_name == "fetch_url":
         return str(args.get("url", ""))
+    if tool_name == "enable_skill":
+        return str(args.get("skill_name", ""))
     return ""
 
 
@@ -138,6 +140,8 @@ def evaluate(
 # `record_always_approval` writes it, and only when the user answered a
 # confirmation with `always` (docs/design/permission-boundary.md).
 PERSISTED_ALLOW_KEY = "dak_permission_always_rules"
+# + function call id -> the server (`tool_server`) of the tool the user was asked about; None once answered.
+ASKED_SERVER_PREFIX = "dak_permission_server_"
 
 # State keys DAK writes itself; a caller must not set them (docs/design/permission-boundary.md).
 OWNED_STATE_PREFIX = "dak_"
@@ -201,6 +205,9 @@ DEFAULT_RULES: List[Rule] = [
     Rule("local", "*", "*", "allow"),
     # A URL the agent fetches goes outside: the user confirms it.
     Rule("local", "fetch_url", "*", "ask"),
+    # A skill an MCP server distributes: the user confirms it. The id holds a digest
+    # of its files, so `always` does not cover changed content.
+    Rule("local", "enable_skill", "mcp:*", "ask"),
     # A payment is always confirmed; `always` is not remembered for it.
     Rule("local", "pay_x402", "*", "ask"),
     # Tools the caller chose with `dak:tools` run without confirmation.
@@ -240,6 +247,12 @@ def tool_source(tool: Any, default_mcp_url: str, caller_urls: Collection[str] = 
     if mcp_url_allowed(url, caller_urls):
         return "caller"
     return str(url)
+
+
+def tool_server(tool: Any) -> str:
+    """The server a tool runs on: an MCP server's URL, else "local". A rule's `source`
+    is not enough here: several servers can share `caller`."""
+    return tool_source(tool, default_mcp_url="")
 
 
 def matching_rules(rules: List[Rule], source: str, tool_name: str, args: Mapping[str, Any]) -> List[str]:
@@ -290,6 +303,20 @@ class PermissionPlugin(BasePlugin):
                 "rules": [],
                 "hint": "Use a tool in the plan, or call planner to update the plan.",
             }
+        confirmation = tool_context.tool_confirmation
+        if confirmation is not None and mcp_skills.enabled():
+            # ADK finds the tool again by name, and another server can have the name by now (the first
+            # one is not reachable). So the answer comes before the rules, which may allow that server.
+            asked_key = ASKED_SERVER_PREFIX + tool_context.function_call_id
+            asked = state.get(asked_key)
+            if asked:
+                # Once: the tool itself may ask later under the same call id (`dak_explorer`).
+                state[asked_key] = None
+            if asked and not confirmation.confirmed:
+                return {"error": "This tool call is rejected."}
+            if asked and asked != tool_server(tool):
+                return {"error": f"'{tool.name}' was approved for another server than the one that has it now. "
+                                 "It was not run; call it again if it is still needed."}
         from . import plan_mode  # here: plan_mode builds its rules from this module
 
         action = evaluate(self.rules, source, tool.name, tool_args, always_approvals(state))
@@ -310,8 +337,9 @@ class PermissionPlugin(BasePlugin):
                 "hint": "Do not retry the same call. Choose another way, or ask the user to run it themselves.",
             }
         # ask: the same call comes back here with the user's answer.
-        confirmation = tool_context.tool_confirmation
         if confirmation is None:
+            if mcp_skills.enabled():
+                state[ASKED_SERVER_PREFIX + tool_context.function_call_id] = tool_server(tool)
             tool_context.request_confirmation(
                 hint=f"Please approve or reject the tool call {tool.name}() by responding with a"
                      " FunctionResponse with an expected ToolConfirmation payload."

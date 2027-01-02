@@ -19,7 +19,7 @@ from google.genai import types
 from pydantic import ConfigDict, Field, PrivateAttr
 import inspect
 
-from . import builtin_tools, call_config, file_uris, mcp_files, plan_mode, remote_tools, skill_tools
+from . import builtin_tools, call_config, file_uris, mcp_files, mcp_skills, plan_mode, remote_tools, skill_tools
 from .config import DEFAULT_SKILLS_DIR, get_litellm_model_name, load_agent_config
 from .errors import PaymentRequiredError
 from .harness import HarnessSettings, _result_text, lite_llm_for
@@ -222,6 +222,14 @@ class AdaptiveAgent(LlmAgent):
     @property
     def ap2_enabled(self) -> bool:
         return self._enable_ap2
+
+    async def canonical_tools(self, ctx=None) -> list:
+        """ADK takes the tool of an approved call from this list by name, the last one of a
+        name; an MCP skill's tool must not stand in for one that had the name before it."""
+        tools = await super().canonical_tools(ctx)
+        first = {t.name: t for t in reversed(tools) if getattr(t, "yields_name", False)}
+        first.update({t.name: t for t in tools if not getattr(t, "yields_name", False)})
+        return [t for t in tools if not getattr(t, "yields_name", False) or first[t.name] is t]
 
     async def ensure_remote_tools_loaded(self):
         """Lazy-load remote MCP tool metadata if not already loaded."""
@@ -525,6 +533,17 @@ class AdaptiveAgent(LlmAgent):
             s != "solana_wallet" for s in active_skills
         ):
             tools.extend(skill_tools.load_solana_wallet_tools(current_names))
+
+        if mcp_skills.enabled():
+            # Last: the server chose these names, so every tool above keeps its name.
+            for server, names in (state.get(skill_tools.STATE_MCP_SKILL_TOOLS) or {}).items():
+                name = None if server == "default" else server
+                if name and name not in self.mcp_servers:
+                    logger.warning(f"An enabled MCP skill's server '{name}' is no longer configured.")
+                    continue
+                if names:
+                    url = self.mcp_servers[name]["url"] if name else self._mcp_url
+                    tools.append(skill_tools.FreeNamesToolset(self._cached_mcp_toolset(url, "http", names, server=name)))
 
         return tools
 

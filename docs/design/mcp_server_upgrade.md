@@ -1,7 +1,7 @@
 # mcp-server: mcp 2.x の MCPServer に移すか
 
 mcp-server の `mcp` 依存を 1.30 から 2.x に上げ、`FastMCP` を `MCPServer` に置き換えるかを記録する。
-エージェント側（`agent/pyproject.toml`）は既に `mcp>=2.3,<3`。
+エージェント側（`agent/pyproject.toml`）は既に `mcp>=2.4.1,<3`。
 
 ## 結論
 

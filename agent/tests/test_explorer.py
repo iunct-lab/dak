@@ -313,3 +313,21 @@ async def test_explorer_starts_when_its_own_call_was_approved(monkeypatch):
     assert ".env" in inner["hint"] and reads == []
     assert await _answer(runner, session, inner["id"], "once") == "done"
     assert reads == [".env"]
+
+
+@pytest.mark.asyncio
+async def test_rejected_inner_call_reaches_the_explorer_with_mcp_skills_on(monkeypatch):
+    """The answer to the delegation is used once: a later one under the same call id is for a call
+    inside the explorer, which finishes with it and drops its session."""
+    monkeypatch.setenv("MCP_EXPERIMENTAL_SKILLS", "true")
+    runner, sessions, _llm, reads = _env_explorer(monkeypatch, rules=[Rule("local", EXPLORER_NAME, "*", "ask")])
+    session = await sessions.create_session(app_name="dak_agent", user_id="u")
+
+    await _ask(runner, session)
+    (delegation,) = await _pending(sessions, session)
+    await _answer(runner, session, delegation["id"], "always")
+    (inner,) = await _pending(sessions, session)
+    await _answer(runner, session, inner["id"], "reject")
+
+    assert reads == []
+    assert (await sessions.list_sessions(app_name=EXPLORER_APP_NAME, user_id="u")).sessions == []
